@@ -336,10 +336,9 @@ function StrikeChoices({ variants, active, strat, plan, check, emRem, onPick, fe
   const tgt = spec ? Object.values(spec.shorts)[0].t : null;
   const shortOf = legs => (legs || []).find(l => /short/i.test(l.label || ''));
   const tip = isDebit ? {
-    engine: 'Strikes from the expected move left today by VIX (the full-day EM scaled to the hours left), slid by the pullback buffer.',
-    em1d: 'Same rule, from VIX1D — the market\u2019s one-day vol. Usually tighter than VIX on a quiet day, wider on an event day.',
-    v1d: isDebit ? 'Whole spread slid toward the money by EM remaining (VIX1D), capped at 40% of its width — break-even comes down through spot; the debit rises.' : 'Short pushed a further EM remaining (VIX1D) out of the money — safer, less credit.',
-    vix: isDebit ? 'Whole spread slid toward the money by EM remaining (VIX), capped at 40% of its width.' : 'Short pushed a further EM remaining (VIX) out of the money.',
+    // Debit spreads (Dec 2026): one fixed width (the credit-spread width); the choice is where the long sits.
+    engine: 'Long at the money, short one credit-spread width toward the trade ($20 SPX, $2 XSP/SPY/QQQ, $1 IWM). When much of the expected move is already used, the pullback buffer slides it into the money, at most 40% of the width.',
+    itm: 'Long slid 40% of the width into the money — the most the buffer allows. Break-even comes down through spot; the debit (your max loss) rises and max profit falls by the same amount.',
   } : {
     // Credit spreads (Oct 2026): every choice is a short-strike distance at one fixed width.
     engine: 'Short at the IVX expected move — the 0DTE straddle × 0.85, tastytrade\u2019s brown bar. The anchor tastylive\u2019s 3-year 0DTE study found paid best. Fixed width.',
@@ -361,7 +360,7 @@ function StrikeChoices({ variants, active, strat, plan, check, emRem, onPick, fe
     );
   };
   const subOf = v => {
-    if (isDebit) return v.rrCeil != null ? `long ${v.intrinsic.toFixed(2)} ITM · ≤${v.rrCeil.toFixed(2)}:1` : `${v.width} wide · long at/above spot`;
+    if (isDebit) return v.intrinsic > 0 ? `long ${+v.intrinsic.toFixed(2)} ITM · ${v.width} wide` : `long at the money · ${v.width} wide`;
     return v.otmEM != null ? `short ${v.otmEM.toFixed(1)}× ${v.otmRuler === 'IVX' ? 'IVX' : 'EM'} OTM${v.width ? ` · ${v.width} wide` : ''}` : '';
   };
   const ds = plan && plan.moves && plan.moves[0];
@@ -1324,6 +1323,11 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
   // 0DTE: the managed exit is 15:00 ET; the hours box is "3pm ET minus now".
   // A strategy with a time exit (iron fly: 13:30 ET, Nov 2026) is out by then instead.
   function exitWhen0() {
+    // Held to expiry (cash-settled debit verticals, Dec 2026): no time exit — it settles at the bell.
+    if (exitPlan && exitPlan.hold) {
+      const h = parseFloat(i0.hours);
+      return { label: 'hold to the 16:00 ET close', hours: isFinite(h) && h >= 0 ? h : null, sub: 'settles in cash — no time exit' };
+    }
     const closeEt = exitRuleFor('0DTE', effectiveStrat).closeEt;
     if (closeEt) {
       const [hh, mm] = closeEt.split(':').map(Number);
@@ -1746,7 +1750,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
             delta: fv(i0, 'delta'), gamma: fv(i0, 'gamma'), theta: fv(i0, 'theta'), regime: r.regime || null, dir: r.dirLabel || null,
             // Strike-distance learning (Oct 2026): the anchors the credit spreads are built on.
             ivxEM: r.ivxEM > 0 ? +r.ivxEM.toFixed(2) : null, em365V1D: r.em365V1D > 0 ? +r.em365V1D.toFixed(2) : null,
-            exitTarget: r.exitTarget ? r.exitTarget.target : null }
+            exitTarget: r.exitTarget ? (r.exitTarget.hold ? 'hold' : r.exitTarget.target) : null }
         : { iv: fv(i45, 'iv'), ivr: fv(i45, 'ivr'), hv: fv(i45, 'hv'), vix: fv(i45, 'vix'), dte: fv(i45, 'dte'), outlook: i45.outlook || null, regime: r.regime || null, sessionBasis: ses.basis },
       decisionTs: extra.decisionTs || null,
       // Engine version stamps (Nov 2026): the build and the engine rules behind this verdict.
@@ -3445,8 +3449,8 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
     const ncdSigned = signedNet(inp.netCreditDebit, cashType);
     const planPos = normalisePosition({ qty: r.contracts, qtyOpen: r.contracts, entryPrice: isFinite(ncdSigned) ? ncdSigned : ncdNow,
       maxProfit: fv(inp, 'win') ? r.contracts * fv(inp, 'win') : '', basis: (exitPlan && exitPlan.basis) || exitRuleFor(is0 ? '0DTE' : '45DTE', effectiveStrat).basis });
-    const planBlock = (exitPlan && exitPlan.rows?.length && ncdNow)
-      ? '\n\n' + planText(planPos, exitPlan.rows, exitPlan.stopPct, planCloseBy()) : '';
+    const planBlock = (exitPlan && (exitPlan.rows?.length || exitPlan.hold) && ncdNow)
+      ? '\n\n' + planText(planPos, exitPlan.rows || [], exitPlan.stopPct, planCloseBy(), !!exitPlan.hold) : '';
     const expiriesLine = isTimeSpread && nearExp && farExp
       ? `Expiries: sell ${fmtExpiry(nearExp)} ${nearExp.slice(0, 4)} (${dteBetween(todayYmd, nearExp)}d) / buy ${fmtExpiry(farExp)} ${farExp.slice(0, 4)} (${dteBetween(todayYmd, farExp)}d)\n`
       : '';

@@ -92,10 +92,13 @@ export function exitNumbers({ net, win, qty, plan, maxRisk, tick = DEFAULT_TICK 
   }
   const comm = plan && Number(plan.commRoundTrip) > 0 ? Number(plan.commRoundTrip) : 0;
   const risk = stop != null ? Math.abs(stop) + comm : worst != null ? Math.abs(worst) + comm : null;
-  const reward = targets.length ? targetAll - comm : null;
+  // Held to expiry (Dec 2026, cash-settled debit verticals): no target order; the reward
+  // side is what it settles at past the short strike — the max.
+  const hold = !!(plan && plan.hold) && !targets.length;
+  const reward = targets.length ? targetAll - comm : hold && max != null ? max - comm : null;
   const rr = risk > 0 && reward != null ? reward / risk : null;
   const breakEvenWin = risk > 0 && reward > 0 ? risk / (risk + reward) : null;
-  return { pos, q, entry, rawEntry, tick, ticked, isCredit: pos.isCredit, targets, targetAll, stopPrice, stop, stopBeyondMax, max, maxPrice, worst, comm, reward, risk, rr, breakEvenWin };
+  return { pos, q, entry, rawEntry, tick, ticked, isCredit: pos.isCredit, targets, targetAll, stopPrice, stop, stopBeyondMax, max, maxPrice, worst, comm, reward, risk, rr, breakEvenWin, hold };
 }
 
 function CopyBtn({ text, label = 'Copy', testid }) {
@@ -260,7 +263,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 14px', background: C.bg, borderBottom: `1px solid ${C.line2}`, flexWrap: 'wrap' }}>
           <span style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
             <span style={{ ...cap, fontWeight: 800, color: C.white }}>TWS ticket</span>
-            <span style={note}>in the order you key it · entry + profit target{N.targets.length > 1 ? 's' : ''}, nothing else</span>
+            <span style={note}>in the order you key it · {N.hold ? 'the entry only — held to expiry' : `entry + profit target${N.targets.length > 1 ? 's' : ''}, nothing else`}</span>
           </span>
         </div>
         <div style={{ overflowX: 'auto' }}>
@@ -284,7 +287,15 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
                 <span style={{ ...note, fontFamily: MONO }}>{money(t.gain)} · offset {(t.price - N.entry >= 0 ? '+' : '−') + Math.abs(t.price - N.entry).toFixed(2)} · {tif}</span>
                 <CopyBtn text={t.price.toFixed(2)} testid={`copy-target-${i}`} />
               </div>
-            )) : (
+            )) : N.hold ? (
+              <div data-testid="tws-row-hold" style={ROW}>
+                <Num n={2} col={C.green} />
+                <span style={{ fontWeight: 800, fontSize: 12.5, letterSpacing: '.04em', color: C.green }}>HOLD</span>
+                <span style={{ fontSize: 13.5, gridColumn: 'span 3' }}>To expiry — no profit-target order. Settles in cash at the close
+                  {N.maxPrice != null ? <> · worth <b style={{ fontFamily: MONO, color: C.green }}>{N.maxPrice.toFixed(2)}</b> ({money(N.max)}) past the short strike</> : null}</span>
+                <span />
+              </div>
+            ) : (
               <div style={{ ...ROW, gridTemplateColumns: '1fr' }}><span style={note}>No profit target set — pick one above.</span></div>
             )}
             {/* Your stop: reference only, never sent. */}
@@ -307,7 +318,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
         </div>
         {/* Stage */}
         <div data-testid="stage-bar" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 14px', background: C.bg, borderTop: `1px solid ${C.line2}` }}>
-          {stageLegs && bridgeUrl && N.targets.length > 0 ? (
+          {stageLegs && bridgeUrl && (N.targets.length > 0 || N.hold) ? (
             <>
               <button data-testid="stage-btn" onClick={stage} disabled={st.s === 'busy' || (health && health.connected === false)}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '8px 14px', borderRadius: 9, fontSize: 13.5, fontWeight: 800, cursor: 'pointer',
@@ -326,7 +337,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
               ) : accounts.length === 1 ? <span style={{ fontFamily: MONO, fontSize: 12.5, color: C.soft }}>{accounts[0]}</span> : null}
               <span style={note}>
                 {health && health.connected === false ? 'TWS is not connected to the bridge.'
-                  : <>Sends {openAct} {N.q} @ {N.entry.toFixed(2)} + {N.targets.length > 1 ? `${N.targets.length} profit targets` : `the profit target @ ${N.targets[0].price.toFixed(2)}`} with <b>transmit off</b>. Entry is {cutoff ? <><b>DAY</b>, and the bridge <b>cancels it at 12:30 ET if nothing has filled</b> (TWS won’t take a timed order on this combo)</> : entryTifLabel}. Nothing trades until you click Transmit in TWS. No stop is sent.</>}
+                  : <>Sends {openAct} {N.q} @ {N.entry.toFixed(2)}{N.hold ? ' on its own (held to expiry — no profit target)' : <> + {N.targets.length > 1 ? `${N.targets.length} profit targets` : `the profit target @ ${N.targets[0].price.toFixed(2)}`}</>} with <b>transmit off</b>. Entry is {cutoff ? <><b>DAY</b>, and the bridge <b>cancels it at 12:30 ET if nothing has filled</b> (TWS won’t take a timed order on this combo)</> : entryTifLabel}. Nothing trades until you click Transmit in TWS. No stop is sent.</>}
                 {N.ticked && <span data-testid="tick-note" style={{ display: 'block', marginTop: 4 }}>
                   {head.underlying || 'This'} combos trade in ${N.tick.toFixed(2)} steps, so the prices above are rounded your way:
                   {' '}entry {N.entry.toFixed(2)} (ticket {N.rawEntry.toFixed(2)}){N.targets.filter(t => t.price !== t.rawPrice).map((t, i) => <span key={i}>, {t.label.toLowerCase()} {t.price.toFixed(2)} ({t.rawPrice.toFixed(2)})</span>)}.
@@ -343,7 +354,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
         </div>
         {st.s === 'ok' && (
           <div data-testid="stage-ok" style={{ padding: '10px 14px', background: alpha(C.green, '18'), borderTop: `1px solid ${alpha(C.green, '66')}`, fontSize: 13, color: C.text, lineHeight: 1.5 }}>
-            <b style={{ color: C.green }}>Staged in TWS — not transmitted.</b> Check it in TWS’s order window{st.account ? ` (${st.account})` : ''}, then click <b>Transmit</b> on the {openAct.toLowerCase()} order; the profit target goes with it.
+            <b style={{ color: C.green }}>Staged in TWS — not transmitted.</b> Check it in TWS’s order window{st.account ? ` (${st.account})` : ''}, then click <b>Transmit</b> on the {openAct.toLowerCase()} order{N.hold ? '. Nothing else to key: it is held to expiry.' : '; the profit target goes with it.'}
             {st.summary && st.summary.length ? <div style={{ fontFamily: MONO, fontSize: 12, color: C.soft, marginTop: 4 }}>{st.summary.join('  ·  ')}</div> : null}
             {st.midAtSend != null ? (
               <div data-testid="stage-mid" style={{ fontFamily: MONO, fontSize: 12, color: C.soft, marginTop: 2 }}>
@@ -361,8 +372,11 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
 
       {/* outcomes */}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
-        {tile(N.targets.length > 1 ? `If all ${N.targets.length} targets fill` : 'If the target fills', N.reward != null ? money(N.reward) : '—',
-          N.reward != null ? `${money(N.targetAll)} less $${N.comm.toFixed(2)} commission` : 'no target set', C.green, 'target')}
+        {N.hold
+          ? tile('If it settles past the short', N.reward != null ? money(N.reward) : '—',
+            N.reward != null ? `${money(N.max)} max less $${N.comm.toFixed(2)} commission · held to expiry` : 'needs the max profit', C.green, 'target')
+          : tile(N.targets.length > 1 ? `If all ${N.targets.length} targets fill` : 'If the target fills', N.reward != null ? money(N.reward) : '—',
+            N.reward != null ? `${money(N.targetAll)} less $${N.comm.toFixed(2)} commission` : 'no target set', C.green, 'target')}
         {tile('If you take your stop', N.stop != null ? money(N.stop - N.comm) : '—',
           N.stop != null ? (N.stopBeyondMax ? `capped at the max loss — the wings are the stop` : `${money(N.stop)} less $${N.comm.toFixed(2)} · not in TWS`) : 'no stop set', C.red, 'stop')}
         {tile('Worst case at expiry', N.worst != null ? money(N.worst) : '—', N.worst != null ? 'if nothing is closed' : 'needs max risk', C.red, 'worst')}

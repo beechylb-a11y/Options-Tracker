@@ -109,9 +109,14 @@ describe('delta strikes', () => {
   it('moves only the short of a debit vertical and never crosses the long', () => {
     const legs = [{ label: 'Long call', strike: 6700 }, { label: 'Short call', strike: 6730 }];
     const g = [quote(6730, 'C')];
-    const p = deltaStrikePlan({ legs, strat: 'Bull call spread', horizon: '0dte', price: S, legGreeks: g, T: 4 / 8760, underlying: 'SPX' });
+    const p = deltaStrikePlan({ legs, strat: 'Bull call spread', horizon: '45dte', price: S, legGreeks: g, T: 45 / 365, underlying: 'SPX' });
     expect(p.legs[0].strike).toBe(6700);
     expect(p.legs[1].strike).toBeGreaterThan(6700);
+  });
+
+  it('0DTE debit verticals have no delta method: the fixed width stands (Dec 2026)', () => {
+    const legs = [{ label: 'Long call', strike: 6700 }, { label: 'Short call', strike: 6720 }];
+    expect(deltaStrikePlan({ legs, strat: 'Bull call spread', horizon: '0dte', price: S, legGreeks: [quote(6720, 'C')], T: 4 / 8760, underlying: 'SPX' })).toBeNull();
   });
 
   it('uses confirmed short strikes as given', () => {
