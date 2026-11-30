@@ -14,6 +14,7 @@ import {
 import { exitRuleFor, STOP_LOSS_PCT } from '../engine/data';
 import TicketHelp, { OFFSET_TIP } from './TicketHelp';
 import RollOrderPanel from './RollOrderPanel';
+import RollExpiryChooser from './RollExpiryChooser';
 import { rollChain } from '../engine/rollChain';
 import { checkupFor } from './Checkup45';
 import { TicketHeader, PnlLadder, RollBeforeAfter } from './TicketVisual';
@@ -708,6 +709,11 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
         {tab === 'roll' && (<>
           <RollAdvice check={check} oldStrikes={oldStrikes}
             onUse={(from, to) => setRoll(r => ({ ...r, strikes: r.strikes.map((s0, i) => { const j = from.indexOf(oldStrikes[i]); return j >= 0 ? String(to[j]) : s0; }) }))} />
+          {pos.engine !== '0DTE' && (
+            <RollExpiryChooser underlying={pos.underlying} legs={rollLegs} oldStrikes={oldStrikes} strikes={roll.strikes}
+              isCredit={pos.isCredit} basis={priorBasis != null ? priorBasis : (pos.ncd || 0)} selected={roll.expiry}
+              onPick={iso => setRoll(r => ({ ...r, expiry: iso }))} />
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
             <div><label style={lbl}>Contracts to roll</label>
               <input type="number" min="1" max={pos.qtyOpen} value={roll.qty} onChange={e => setRoll(r => ({ ...r, qty: e.target.value }))} style={inp} /></div>
