@@ -10,6 +10,7 @@
 // size and a 95% interval; nothing here is read as a finding below MIN_N.
 
 import { valueAtExpiry } from './shadow.js';
+import { realOutcome } from './realMarks.js';
 
 export const MIN_N = 10;          // below this a group is "too few to tell"
 export const SOLID_N = 30;        // from here the read is labelled solid
@@ -28,9 +29,21 @@ export function maxLossPerCt(legs, entryNet) {
   return worst < 0 ? -worst : null;
 }
 
-/** One settled row → { r, pnl, R, win } or null. mode 'managed' (default) or 'held'. */
+/**
+ * One settled row → { r, pnl, R, win } or null.
+ * mode 'held' (default), 'managed' (the modelled exit), or — autotrack, Nov 2026 —
+ * 'real' / 'real-mid': the exit rules run on real TWS marks, filled at the touch / at mid.
+ */
 export function outcomeOf(row, mode = 'held') {
   if (!row) return null;
+  if (mode === 'real' || mode === 'real-mid') {
+    const ro = realOutcome(row, mode === 'real' ? 'natural' : 'mid');
+    if (!ro) return null;
+    const tr = row.track;
+    // R on the real entry: the risk of the structure opened at the price the track opened at.
+    const risk = maxLossPerCt(Array.isArray(row.legs) ? row.legs : [], mode === 'real' ? tr.entry.open : tr.entry.mid);
+    return { row, pnl: ro.pnl, R: risk ? ro.pnl / risk : null, win: ro.pnl > 0 };
+  }
   const managed = mode === 'managed';
   if (managed ? !row.managed_at : !row.settled_at) return null;
   const pnl = Number(managed ? row.pnl_managed : row.pnl_per_ct);
@@ -80,7 +93,18 @@ export const DIMENSIONS = {
   underlying: { label: 'Underlying', keys: r => r.underlying ? [String(r.underlying)] : [] },
   // Engine version stamps (Nov 2026): verdicts split by the engine rules that produced them.
   version: { label: 'Engine version', keys: r => [r.rules_hash ? `rules ${r.rules_hash}` : 'before stamps'] },
+  // Autotrack (Nov 2026): where the verdict came from — a timed scan on the Mac (the
+  // clean sample: same names, same times, every day), a scan run in the app, or a ticket.
+  source: { label: 'Source', order: ['Timed scan', 'App scan', 'Ticket'],
+    keys: r => [({ 'scan-auto': 'Timed scan', 'scan-app': 'App scan' })[sourceOf(r)] || 'Ticket'] },
+  slot: { label: 'Scan time (ET)', keys: r => { const s = r.inputs && r.inputs.scan; return s && s.slot ? [s.slot] : []; } },
 };
+
+/** 'scan-auto' | 'scan-app' | 'ticket' */
+export function sourceOf(r) {
+  const s = r && r.inputs && r.inputs.scan;
+  return s && s.source ? s.source : 'ticket';
+}
 
 /**
  * Group settled verdicts along one dimension.
@@ -92,7 +116,7 @@ export function calibrate(rows, dim, filter = {}) {
   const D = DIMENSIONS[dim];
   if (!D) return [];
   const keep = (rows || []).filter(r => (!filter.engine || r.engine === filter.engine)
-    && (!filter.entry || r.entry_source === filter.entry));
+    && (!filter.entry || r.entry_source === filter.entry) && (!filter.source || sourceOf(r) === filter.source));
   const groups = new Map();
   for (const r of keep) {
     for (const k of D.keys(r)) {
@@ -138,7 +162,8 @@ export function headlines(rows, filter = {}) {
   const cat = calibrate(rows, 'category', filter);
   const get = k => cat.find(g => g.key === k);
   const allowedOut = (rows || []).filter(r => (r.category === 'taken' || r.category === 'trade')
-    && (!filter.engine || r.engine === filter.engine) && (!filter.entry || r.entry_source === filter.entry))
+    && (!filter.engine || r.engine === filter.engine) && (!filter.entry || r.entry_source === filter.entry)
+    && (!filter.source || sourceOf(r) === filter.source))
     .map(r => outcomeOf(r, filter.outcome)).filter(Boolean);
   const allowedR = meanCI(allowedOut.map(o => o.R).filter(Number.isFinite));
   const blocked = get('Blocked');

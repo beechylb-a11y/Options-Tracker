@@ -1,0 +1,190 @@
+// ── Scan results as shadow verdicts (Nov 2026, autotrack step A) ──
+//
+// Until now a shadow row was written only for a ticket that was opened and left alone
+// for 20 s, so the learning loop saw whatever happened to be clicked: a sample chosen
+// by hand. Every scan result is recorded here instead — the best, the blocked and the
+// low scores alike — because a score or a gate can only be judged against what it
+// ranked low or stopped. Filtering happens at analysis time, never at capture.
+//
+// Pure functions (node-safe: explicit .js imports, no browser globals). The app's scan
+// and the Mac's timed scan (bridge/autotrack.js) both build their rows here.
+
+import { shadowLegs, shadowSig, fairNet0, fairNet45 } from './shadow.js';
+import { defaultHalfSpread } from './managed.js';
+
+export const SCAN_SOURCE = { auto: 'scan-auto', app: 'scan-app' };
+
+const r2 = x => Math.round(x * 100) / 100;
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+
+/** Which bucket a scan result falls in: blocked / pass / trade (never 'unsized': no scan is sized). */
+export function scanCategory(result) {
+  if (!result) return null;
+  if (result.hardBlocker || (Array.isArray(result.blockers) && result.blockers.length)) return 'blocked';
+  if (result.setup === 'No setup' || result.bestRating === 'POOR') return 'pass';
+  return 'trade';
+}
+
+/** The headline a scan row stands for, in the ticket's words where it has them. */
+export function scanVerdict(result) {
+  const c = scanCategory(result);
+  if (c === 'blocked') return 'Blocked';
+  if (c === 'pass') return result.setup === 'No setup' ? 'No setup' : 'Pass on this one';
+  return Array.isArray(result.warnings) && result.warnings.length ? 'Trade with caution' : 'Trade';
+}
+
+export function scanBlockers(result) {
+  if (!result) return [];
+  return [result.hardBlocker, ...(Array.isArray(result.blockers) ? result.blockers : [])]
+    .filter(Boolean).map(String).filter((b, i, a) => a.indexOf(b) === i);
+}
+
+/** New York wall clock 'HH:MM' of a moment — the scan slot that goes in the row's key. */
+export function slotOf(at = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false })
+    .formatToParts(new Date(at)).map(x => [x.type, x.value]));
+  return `${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
+}
+
+/**
+ * Move each leg onto the nearest listed strike of its right.
+ * The scan has no listed strikes (the ticket fits to them, the scan does not), and an
+ * unlisted strike can't be quoted. A leg moved further than `tolPct` of spot means the
+ * structure would change: ok = false, and the caller records the row model-priced.
+ * @returns { legs, shift, ok }
+ */
+export function snapLegs(legs, listed, spot, tolPct = 0.005) {
+  if (!listed || (!Array.isArray(listed.calls) && !Array.isArray(listed.puts))) return { legs, shift: 0, ok: true, snapped: false };
+  let shift = 0;
+  const out = legs.map(l => {
+    const pool = (l.right === 'C' ? listed.calls : listed.puts) || [];
+    if (!pool.length) return l;
+    let best = pool[0];
+    for (const k of pool) if (Math.abs(k - l.strike) < Math.abs(best - l.strike)) best = k;
+    shift = Math.max(shift, Math.abs(best - l.strike));
+    return { ...l, strike: Number(best) };
+  });
+  // Two legs landing on the same strike and right would change the structure too.
+  const keys = out.map(l => `${l.strike}${l.right}`);
+  const collapsed = new Set(keys).size < keys.length && new Set(legs.map(l => `${l.strike}${l.right}`)).size === legs.length;
+  const ok = !collapsed && (!(spot > 0) || shift <= tolPct * spot);
+  return { legs: ok ? out : legs, shift: r2(shift), ok, snapped: true };
+}
+
+/**
+ * Is the US cash session open at `at` (weekday, 09:30–16:00 New York)? A scan after the
+ * close prices against the last close and dates itself to the next session, so it is
+ * not recorded. (Market holidays are not known here; the bridge then serves frozen
+ * quotes and the row says so in its quote's age.)
+ */
+export function usSessionOpen(at = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+    .formatToParts(new Date(at)).map(x => [x.type, x.value]));
+  if (p.weekday === 'Sat' || p.weekday === 'Sun') return false;
+  const m = (p.hour === '24' ? 0 : +p.hour) * 60 + +p.minute;
+  return m >= 9 * 60 + 30 && m < 16 * 60;
+}
+
+export const quoteKey = (strike, right) => `${Number(strike)}|${right}`;
+
+/**
+ * Price a structure from per-leg quotes, per share, in the shadow sign convention
+ * (+ credit / − debit for an entry; mark = what the holding is worth).
+ *   open    opening at the touch (natural): buy at the ask, sell at the bid
+ *   close   closing at the touch: sell longs at the bid, buy shorts at the ask
+ *   mid     opening at mid (+ credit / − debit)
+ *   mark    Σ qty × mid
+ *   spread  natural width, Σ |qty| × (ask − bid); halfSpread = spread ÷ 2
+ * A leg with an ask and no bid (a far wing nobody bids) counts as bid 0.
+ * @param quotes Map or object: quoteKey(strike, right) → { bid, ask }
+ */
+export function comboFromQuotes(legs, quotes) {
+  const get = k => (quotes instanceof Map ? quotes.get(k) : quotes && quotes[k]);
+  let open = 0, close = 0, mark = 0, spread = 0;
+  const missing = [], legQ = [];
+  for (const l of legs || []) {
+    const q = get(quoteKey(l.strike, l.right));
+    const ask = num(q && q.ask), bid0 = num(q && q.bid);
+    if (!(ask > 0)) { missing.push(`${l.strike}${l.right}`); continue; }
+    const bid = bid0 != null && bid0 >= 0 && bid0 <= ask ? bid0 : 0;
+    const mid = (bid + ask) / 2;
+    open += l.qty > 0 ? -l.qty * ask : -l.qty * bid;
+    close += l.qty > 0 ? l.qty * bid : l.qty * ask;
+    mark += l.qty * mid;
+    spread += Math.abs(l.qty) * (ask - bid);
+    legQ.push({ strike: l.strike, right: l.right, bid, ask });
+  }
+  if (missing.length || !legs || !legs.length) return { ok: false, missing };
+  return { ok: true, open: r2(open), close: r2(close), mid: r2(-mark), mark: r2(mark), spread: r2(spread), halfSpread: r2(spread / 2), legs: legQ, missing };
+}
+
+/**
+ * One scan result → a shadow verdict payload (the same shape EnginePanel posts).
+ * @param o.mode      '0dte' | '45dte'
+ * @param o.item      a computeScan row: { underlying, result, data }
+ * @param o.legs      shadow-shape legs to record (snapped), default from the result
+ * @param o.expiry    YYYYMMDD
+ * @param o.session   { dateISO, hoursToBell }
+ * @param o.quote     comboFromQuotes() at the scan, or null
+ * @param o.source    SCAN_SOURCE.auto | .app
+ * @param o.scanAt    Date / ISO of the scan
+ * @param o.rank, o.of   place in the scan's ranking
+ * @returns payload, or null when the result has no legs or no price
+ */
+export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote, source, scanAt = new Date(), rank = null, of = null,
+  account = '', engineCommit = null, rulesHash = null, snap = null, dte = null } = {}) {
+  const result = item && item.result;
+  if (!result || !Array.isArray(result.legs) || !result.legs.length) return null;
+  const is0 = mode === '0dte';
+  const data = item.data || {};
+  const price = num(data.price);
+  const legs = legsIn || shadowLegs(result.legs);
+  if (!legs.length || !(price > 0) || !expiry || !session || !session.dateISO) return null;
+  const at = new Date(scanAt);
+  const slot = slotOf(at);
+  const category = scanCategory(result);
+  const blockers = scanBlockers(result);
+  const iv = num(data.iv);
+  const days = num(dte) || 45;
+  const q = quote && quote.ok ? quote : null;
+  const halfSpread = q ? q.halfSpread : defaultHalfSpread(legs, item.underlying, price);
+  const fair = is0 ? fairNet0(legs, price, result.emRemaining || (result.pMaxLossBasis && result.pMaxLossBasis.sigma) || 0)
+    : fairNet45(legs, price, iv, days, item.underlying);
+  // A quoted entry is the natural price (what opening at the touch got); the model
+  // entry is fair less half the spread — the same footing, so the two compare.
+  const entryNet = q ? q.open : fair != null ? r2(fair - halfSpread) : null;
+  const strategy = result.legStrat || result.bestStrat || '';
+  const scan = {
+    source, at: at.toISOString(), slot, rank, of,
+    setupScore: num(result.setupScore), decision: result.decision || null, scoreKind: 'setupScore',
+    ...(snap && snap.snapped ? { snapShift: snap.shift, snapOk: snap.ok } : {}),
+    quote: q ? { open: q.open, mid: q.mid, close: q.close, spread: q.spread, legs: q.legs, at: at.toISOString() } : null,
+  };
+  const inputs = is0
+    ? { em: num(data.em), sdLeft: num(result.emRemaining), emSource: data.emSource || null, vix: num(data.vix), vix1d: num(data.vix1d),
+        atr: num(data.atr),
+        // What the scan computed the verdict with (computeScan passes 6.5 at any hour).
+        hours: 6.5, hoursToBell: num(session.hoursToBell), sessionBasis: 'scan',
+        regime: result.regime || null, dir: result.dirLabel || null,
+        ivxEM: result.ivxEM > 0 ? +result.ivxEM.toFixed(2) : null, em365V1D: result.em365V1D > 0 ? +result.em365V1D.toFixed(2) : null,
+        exitTarget: result.exitTarget ? result.exitTarget.target : null, scan }
+    : { iv, ivr: num(data.ivr), hv: num(data.hv), vix: num(data.vix), dte: days, outlook: data.outlook || (data._trend && data._trend.outlook) || null,
+        regime: result.regime || null, sessionBasis: 'scan', scan };
+  const v = {
+    account: account || '', engine: is0 ? '0DTE' : '45DTE', sessionDate: session.dateISO,
+    underlying: item.underlying, strategy, legs, expiry, spot: price,
+    category, verdict: scanVerdict(result), blockers: blockers.join('; ') || null,
+    edgeScore: num(result.setupScore), ev: null, kellyUsd: null, contracts: null,
+    entryNet: entryNet != null && Number.isFinite(entryNet) ? entryNet : null,
+    entrySource: q ? 'quote' : 'model',
+    win: null, risk: null, pop: null, entryHalfSpread: halfSpread,
+    pMaxLoss: result.pMaxLoss != null && Number.isFinite(result.pMaxLoss) ? +Number(result.pMaxLoss).toFixed(4) : null,
+    moveCost: null, inputs, decisionTs: null,
+    engineCommit, rulesHash,
+  };
+  // One row per scan: the slot is in the key, so the 10:00 and the 10:30 look at the
+  // same strikes are two entries at two prices, not one row overwritten by the later.
+  v.sig = shadowSig({ sessionDate: v.sessionDate, engine: v.engine, underlying: v.underlying, strategy, legs, expiry, account: v.account })
+    + `|${source}@${slot}`;
+  return v;
+}

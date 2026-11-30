@@ -12,6 +12,9 @@ import { INDEX_SYMBOLS, ETF_SYMBOLS, assetClassOf, loadWatchlist, saveWatchlist,
 import Checkup45 from '../components/Checkup45';
 import { trendLabel } from '../engine/trend';
 import { SCAN_FIELDS, VOL_SCAN_KEYS, fetchScanData, computeScan, newScanCache } from '../utils/multiScan';
+import { recordScanResults } from '../utils/scanRecord';
+import { SCAN_SOURCE } from '../engine/scanShadow';
+import { ENGINE_COMMIT, RULES_HASH } from '../utils/engineVersion';
 import { loadScans, saveScans } from '../utils/scanStore';
 import { scanStore, initProgress, applyEvent, setScanStopper, useScanStatus } from '../utils/scanStatus';
 import { ScanPill, ScanBubbles } from '../components/ScanProgress';
@@ -475,6 +478,7 @@ export default function DecisionEngine({ authenticated, account, accounts }) {
         signal, onProgress: ev => scanStore.update(p => applyEvent(p, ev)) });
       const results = computeScan(m, list, mergedData);
       setScans(prev2 => ({ ...prev2, [g]: { results, meta, scannedAt: pulledAt, manualData: mergedData, list } }));
+      recordScan(m, results, bridgeUrl);
       out = { results, names: list.length };
       if (own) finishProgress({ results, names: list.length, group: g });
     } catch (e) {
@@ -484,6 +488,16 @@ export default function DecisionEngine({ authenticated, account, accounts }) {
     setScanBusy(b => { const o = { ...b }; delete o[g]; return o; });
     if (own) setScanStopper(null);
     return out;
+  }
+  // Autotrack step A (Nov 2026): every result of a scan is kept as a shadow verdict —
+  // low scores and blocked ones too — with one real TWS quote on its legs, in the
+  // background so the scan itself is not held up. Failures are said, not swallowed.
+  function recordScan(m, results, bridgeUrl) {
+    if (!api.recordShadow) return;
+    recordScanResults({ mode: m, results, bridgeUrl, post: api.recordShadow, source: SCAN_SOURCE.app,
+      account: account && account !== 'all' ? account : '', engineCommit: ENGINE_COMMIT, rulesHash: RULES_HASH })
+      .then(r => { if (r && r.failed) showToast(`Scan verdicts: ${r.recorded} recorded, ${r.failed} not saved (${r.errors[r.errors.length - 1]})`, 'error'); })
+      .catch(e => showToast('Scan verdicts not recorded: ' + (e && e.message), 'error'));
   }
   async function runAllScans() {
     const cache = newScanCache();

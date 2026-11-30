@@ -22,6 +22,7 @@ import { execRecord, mergeJournal, withCommission, pruneJournal, journalFills } 
 import { greeksFromQuote, parityspot, nyRth, DAILY_GRID } from './bsModel.js';
 import { execStem, comboMidOf, ticketSign, execSign, cutoffAction, dueCutoffs, prune } from './orderWatch.js';
 import { createLiveBook, liveKey, parseLiveKey, sseFrame, comboQuote, markOf, TICKET_TTL_MS, DEFAULT_MAX_LINES } from './liveBook.js';
+import { normaliseContracts, inBatches, quoteOut } from './quoteBatch.js';
 import fs from 'fs';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
@@ -2080,6 +2081,80 @@ setInterval(() => { sweepExecutions().catch(() => {}); }, 15 * 60 * 1000);
 
 // Leg quotes by conId → comboMidOf. bid 0 is a real quote on a far wing (getSnapshot
 // drops zero ticks), so a leg with an ask and no bid reads bid 0.
+// ── Batch option quotes (Nov 2026, autotrack) ──
+// POST /api/quotes { contracts: [{ underlying, expiry, strike, right }], concurrency? }
+// → { at, quotes: [{ …contract, bid, ask, last, mid, delayed, noTicks }], underlyings: { SYM: price }, asked, got, ms }
+// Used by the scan recorder (one quote per leg at the scan), the autotrack tick (every
+// tracked leg each minute) and the chain tape. A leg the live book already streams
+// answers from it; the rest take a short line each, `concurrency` at a time (default 20,
+// next to the live feed's 60 lines), finishing as soon as a bid and an ask are in
+// rather than sitting out getSnapshot's 6 s wait for a prior close options rarely send.
+function getOptionQuote(contract, ms = 4000) {
+  return new Promise((resolve) => {
+    const reqId = getReqId();
+    const d = {};
+    let done = false, mdType = null, sawDelayed = false, notSubscribed = false, grace = null, askOnly = null;
+    const finish = () => {
+      if (done) return; done = true;
+      clearTimeout(grace); clearTimeout(askOnly); clearTimeout(hard);
+      try { ib.cancelMktData(reqId); } catch (e) {}
+      ib.removeListener(EventName.tickPrice, onTick);
+      ib.removeListener(EventName.marketDataType, onMd);
+      ib.removeListener(EventName.error, onErr);
+      resolve({ ...d, delayed: sawDelayed || mdType === 3 || mdType === 4, frozen: mdType === 2 || mdType === 4, mdType, notSubscribed,
+        noTicks: !(d.bid || d.ask || d.last) });
+    };
+    const onMd = (id, t) => { if (id === reqId) mdType = t; };
+    const onErr = (err, code, id) => { if (id === reqId && NOT_SUBSCRIBED.includes(code)) { notSubscribed = true; finish(); } };
+    const onTick = (id, field, value) => {
+      if (id !== reqId || !(value > 0)) return;
+      if (field >= 66 && field <= 76) sawDelayed = true;
+      if (field === 1 || field === 66) d.bid = value;
+      if (field === 2 || field === 67) d.ask = value;
+      if (field === 4 || field === 68) d.last = value;
+      if (d.bid && d.ask && !grace) grace = setTimeout(finish, 150);
+      // A far wing nobody bids sends only an ask: give the bid a moment, then go.
+      if (d.ask && !d.bid && !askOnly) askOnly = setTimeout(finish, 900);
+    };
+    ib.on(EventName.tickPrice, onTick);
+    ib.on(EventName.marketDataType, onMd);
+    ib.on(EventName.error, onErr);
+    ib.reqMktData(reqId, contract, '', false, false);
+    const hard = setTimeout(finish, ms);
+  });
+}
+
+app.post('/api/quotes', async (req, res) => {
+  const t0 = Date.now();
+  try {
+    await connectTWS();
+    if (!connected) return res.status(503).json({ error: 'Not connected to TWS' });
+    const list = normaliseContracts(req.body && req.body.contracts);
+    const conc = Math.max(1, Math.min(40, Number(req.body && req.body.concurrency) || 20));
+    // Frozen (2) for options, as every other option route: real-time in RTH, last after hours.
+    try { ib.reqMarketDataType(2); } catch (e) {}
+    const quotes = await inBatches(list, conc, async c => {
+      try {
+        const g = liveGreeksFor(c.underlying, c.expiry, c.strike, c.right);
+        if (g && g.ask > 0) return { ...quoteOut(c, { bid: g.bid, ask: g.ask, delayed: g.mdType === 3 || g.mdType === 4, frozen: g.mdType === 2 || g.mdType === 4 }), live: true };
+        return quoteOut(c, await getOptionQuote(buildOptionContract(c.underlying, c.expiry, c.strike, c.right)));
+      } catch (e) { return { ...c, error: String(e && e.message || e) }; }
+    });
+    const underlyings = {};
+    const snap = book.snapshot();
+    for (const u of new Set(list.map(c => c.underlying))) {
+      const q = snap.quotes[u];
+      const px = q && q.ts && Date.now() - q.ts < 10 * 60000 ? (q.bid > 0 && q.ask > 0 ? (q.bid + q.ask) / 2 : q.last) : null;
+      if (px > 0) underlyings[u] = +Number(px).toFixed(2);
+    }
+    const got = quotes.filter(q => q && q.ask > 0).length;
+    console.log(`[BRIDGE] quotes: ${got}/${list.length} in ${Date.now() - t0} ms (x${conc})`);
+    res.json({ at: new Date().toISOString(), quotes, underlyings, asked: list.length, got, ms: Date.now() - t0 });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 async function quoteLegs(legs, lots) {
   try { ib.reqMarketDataType(2); } catch (e) {}
   const snaps = await Promise.all(legs.map(l => getSnapshot({ conId: l.conId, exchange: 'SMART', currency: 'USD', secType: SecType.OPT, symbol: l.symbol })
