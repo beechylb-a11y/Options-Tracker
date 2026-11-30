@@ -1,55 +1,53 @@
 #!/bin/bash
-# Options Tracker — Auto-start setup for Mac
-# Run this once: bash setup-autostart.sh
+# Options Tracker — install the Mac's launchd services with this Mac's paths.
+#
+#   bash setup-autostart.sh                  # bridge + ngrok (the original setup)
+#   bash setup-autostart.sh autotrack        # just the autotrack service
+#   bash setup-autostart.sh bridge autotrack tws-capture ngrok
+#
+# The .plist files in the repo are templates: they say /Users/lewis and
+# /usr/local/bin/node. Copying one as-is makes launchctl fail with
+# "Load failed: 5: Input/output error" on any other account (1 Dec 2026). This
+# rewrites the home folder and the node / ngrok paths, unloads any old copy and
+# loads the new one. Safe to run again after a git pull.
 
-echo "Setting up auto-start services..."
+cd "$(dirname "$0")" || exit 1
 
-# 1. Find node path
 NODE_PATH=$(which node)
-echo "Node found at: $NODE_PATH"
-
-# 2. Find ngrok path
 NGROK_PATH=$(which ngrok)
-echo "Ngrok found at: $NGROK_PATH"
+AGENTS="$HOME/Library/LaunchAgents"
+mkdir -p "$AGENTS"
+echo "Home: $HOME · node: ${NODE_PATH:-not found} · ngrok: ${NGROK_PATH:-not found}"
 
-# 3. Get home directory
-HOME_DIR=$HOME
-echo "Home directory: $HOME_DIR"
+install_agent() {
+  local name="$1" src="com.options-tracker.$1.plist" dst="$AGENTS/com.options-tracker.$1.plist"
+  if [ ! -f "$src" ]; then echo "❌ $src not found"; return 1; fi
+  sed -e "s|/Users/lewis|$HOME|g" \
+      -e "s|/usr/local/bin/node|${NODE_PATH:-/usr/local/bin/node}|g" \
+      -e "s|/opt/homebrew/bin/ngrok|${NGROK_PATH:-/opt/homebrew/bin/ngrok}|g" \
+      "$src" > "$dst"
+  if ! plutil -lint "$dst" >/dev/null; then echo "❌ $dst is not a valid plist"; return 1; fi
+  launchctl unload "$dst" 2>/dev/null
+  launchctl load "$dst" && echo "✅ $name loaded ($dst)"
+}
 
-# 4. Copy and configure bridge plist
-BRIDGE_PLIST="$HOME_DIR/Library/LaunchAgents/com.options-tracker.ib-bridge.plist"
-cp com.options-tracker.ib-bridge.plist "$BRIDGE_PLIST"
-# Update paths
-sed -i '' "s|/usr/local/bin/node|$NODE_PATH|g" "$BRIDGE_PLIST"
-sed -i '' "s|/Users/lewis|$HOME_DIR|g" "$BRIDGE_PLIST"
-echo "✅ Bridge plist installed at $BRIDGE_PLIST"
+SERVICES=("$@")
+[ ${#SERVICES[@]} -eq 0 ] && SERVICES=(ib-bridge ngrok)
+for s in "${SERVICES[@]}"; do
+  case "$s" in
+    bridge) s=ib-bridge ;;
+    autotrack)
+      v=$(node -p 'process.versions.node' 2>/dev/null)
+      node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>20||(a===20&&b>=6)?0:1)' 2>/dev/null \
+        || { echo "❌ autotrack needs Node 20.6 or newer (found ${v:-none})"; continue; } ;;
+  esac
+  install_agent "$s"
+done
 
-# 5. Copy and configure ngrok plist
-NGROK_PLIST="$HOME_DIR/Library/LaunchAgents/com.options-tracker.ngrok.plist"
-cp com.options-tracker.ngrok.plist "$NGROK_PLIST"
-# Update ngrok path
-sed -i '' "s|/opt/homebrew/bin/ngrok|$NGROK_PATH|g" "$NGROK_PLIST"
-echo "✅ Ngrok plist installed at $NGROK_PLIST"
-
-# 6. Load the services
-launchctl load "$BRIDGE_PLIST"
-launchctl load "$NGROK_PLIST"
-echo "✅ Services loaded"
-
-# 7. Verify
 sleep 2
 echo ""
-echo "=== Status ==="
+echo "=== Status (a number in the first column = running) ==="
 launchctl list | grep options-tracker
 echo ""
-echo "Bridge log: tail -f /tmp/ib-bridge.log"
-echo "Ngrok log:  tail -f /tmp/ngrok.log"
-echo ""
-echo "To get the ngrok URL:"
-echo "  curl -s http://localhost:4040/api/tunnels | python3 -c \"import sys,json; print(json.load(sys.stdin)['tunnels'][0]['public_url'])\""
-echo ""
-echo "To stop services:"
-echo "  launchctl unload ~/Library/LaunchAgents/com.options-tracker.ib-bridge.plist"
-echo "  launchctl unload ~/Library/LaunchAgents/com.options-tracker.ngrok.plist"
-echo ""
-echo "Done! Both services will auto-start on login."
+echo "Logs: /tmp/ib-bridge.log · /tmp/ngrok.log · /tmp/autotrack.log"
+echo "Stop one: launchctl unload ~/Library/LaunchAgents/com.options-tracker.<name>.plist"

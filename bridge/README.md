@@ -84,10 +84,13 @@ It only reads from TWS. It never places or stages orders. It needs Node 20.6+ an
 ```bash
 cd ~/Options-Tracker/bridge
 node --import ./autotrack/hook.mjs autotrack.js --check      # what it sees: bridge, account, names, DB columns
-cp com.options-tracker.autotrack.plist ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/com.options-tracker.autotrack.plist
+bash setup-autostart.sh autotrack                               # installs with this Mac's home folder and node, then loads
 tail -f /tmp/autotrack.log
 ```
+
+Don't `cp` the plist by hand: it is a template that says `/Users/lewis` and `/usr/local/bin/node`, and launchctl answers "Load failed: 5: Input/output error" on any other account. `setup-autostart.sh` rewrites both (any service: `bridge`, `ngrok`, `autotrack`, `tws-capture`).
+
+The daemon connects as the `options_app` role in `DATABASE_URL`. That role needs grants and the `app_all` policy on every table it writes (`20261201_options_autotrack_runs_grant.sql` for `autotrack_runs`); without them the run log is skipped silently, because `information_schema` hides a table the role has no rights on.
 
 Optional settings in `bridge/.env`: `AUTOTRACK_SLOTS_0DTE`, `AUTOTRACK_SLOTS_45DTE`, `AUTOTRACK_ACCOUNT` (by default, the account linked to the bridge's TWS login in Settings), `AUTOTRACK_TAPE`, `AUTOTRACK_TAPE_PCT`, `AUTOTRACK_OFF=1` to pause.
 
