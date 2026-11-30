@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Autotrack (bridge/autotrack.js): timed scans, real marks on every recorded verdict,
+     and the chain tape. Runs all the time; it does nothing outside the US session
+     (weekdays 09:30–16:00 New York, whatever the Mac's own clock says).
+     Install once:  cp com.options-tracker.autotrack.plist ~/Library/LaunchAgents/
+                    launchctl load ~/Library/LaunchAgents/com.options-tracker.autotrack.plist
+     After a git pull:  launchctl unload … then load … (same as the bridge)
+     Check:   cd ~/Options-Tracker/bridge && node --import ./autotrack/hook.mjs autotrack.js --check
+     Log:     /tmp/autotrack.log -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.options-tracker.autotrack</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/node</string>
+        <string>--import</string>
+        <string>./autotrack/hook.mjs</string>
+        <string>autotrack.js</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/lewis/Options-Tracker/bridge</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+    <key>StandardOutPath</key>
+    <string>/tmp/autotrack.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/autotrack.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+    </dict>
+</dict>
+</plist>

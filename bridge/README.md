@@ -71,6 +71,26 @@ over a single stream, instead of opening a fresh request on every poll.
 
 Check it by hand on the Mac: `curl -N localhost:3333/api/stream`.
 
+## Autotrack — timed scans and real marks (Nov 2026)
+
+`autotrack.js` runs beside the bridge and needs no browser:
+
+- **Timed scans** at 10:00, 10:30, 11:30 and 13:00 ET (0DTE) and 11:00 ET (45DTE). It runs the app's own scan over every ticked watchlist name and records every result as a shadow verdict, including low scores and blocked ones, each with a real TWS quote on its legs.
+- **Real marks**: each minute it prices every live verdict's legs (45DTE every 30 minutes) and runs the exit rules on those prices, at the touch and at mid. Results go to `options.shadow_verdicts.track`.
+- **Chain tape**: every quote, plus a ±1% band of today's chain every 5 minutes, goes to `data/tape/0dte/<SYMBOL>/<date>.csv.gz` in the ThetaData layout. `tools/theta-replay.mjs` reads it with `--dir data/tape`.
+
+It only reads from TWS. It never places or stages orders. It needs Node 20.6+ and the `DATABASE_URL` already in `bridge/.env`. A slot missed while the Mac sleeps is skipped, not run late.
+
+```bash
+cd ~/Options-Tracker/bridge
+node --import ./autotrack/hook.mjs autotrack.js --check      # what it sees: bridge, account, names, DB columns
+cp com.options-tracker.autotrack.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/com.options-tracker.autotrack.plist
+tail -f /tmp/autotrack.log
+```
+
+Optional settings in `bridge/.env`: `AUTOTRACK_SLOTS_0DTE`, `AUTOTRACK_SLOTS_45DTE`, `AUTOTRACK_ACCOUNT` (by default, the account linked to the bridge's TWS login in Settings), `AUTOTRACK_TAPE`, `AUTOTRACK_TAPE_PCT`, `AUTOTRACK_OFF=1` to pause.
+
 ## Test
 ```bash
 # Check bridge is running

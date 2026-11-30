@@ -17,6 +17,7 @@ import { settleShadows } from '../utils/shadowSettle';
 import { fillQualitySummary } from '../engine/fills';
 import { storyTrades, normStrategy } from '../utils/tradeStory';
 import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from '../components/StoryViews';
+import AutotrackCard from '../components/AutotrackCard';
 
 export default function Analytics({ authenticated, account, accounts = [] }) {
   const [tracker, setTracker] = useState([]);
@@ -279,6 +280,7 @@ function ShadowVerdicts({ account }) {
           {!rows.length && <tr><td colSpan={5} className="py-3 text-text-muted">Nothing recorded yet. A verdict is kept once a ticket has sat unchanged for 20 seconds.</td></tr>}
         </tbody>
       </table>
+      {rows.length > 0 && <AutotrackCard rows={rows} />}
       {rows.length > 0 && <Calibration rows={rows} />}
       {rows.length > 0 && <LearnCard rows={rows} />}
       {rows.length > 0 && (
@@ -352,10 +354,13 @@ function Calibration({ rows }) {
   // Managed (target / stop / planned time, after spread and commission) is how the
   // trades are run; held to expiry is kept for comparison. (Step 3, Oct 2026.)
   const [outcome, setOutcome] = useState('managed');
-  const filter = { engine, entry, outcome };
-  const groups = useMemo(() => calibrate(rows, dim, filter), [rows, dim, engine, entry, outcome]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const h = useMemo(() => headlines(rows, filter), [rows, engine, entry, outcome]);                  // eslint-disable-line react-hooks/exhaustive-deps
-  const sg = useMemo(() => suggestFrom(rows, { outcome }), [rows, outcome]);
+  // Autotrack (Nov 2026): Timed scan = the same names at the same times every day.
+  const [source, setSource] = useState(null);
+  const filter = { engine, entry, outcome, source };
+  const groups = useMemo(() => calibrate(rows, dim, filter), [rows, dim, engine, entry, outcome, source]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const h = useMemo(() => headlines(rows, filter), [rows, engine, entry, outcome, source]);                  // eslint-disable-line react-hooks/exhaustive-deps
+  // Suggestions are fitted on the modelled outcomes they were built for.
+  const sg = useMemo(() => suggestFrom(rows, { outcome: /^real/.test(outcome) ? 'managed' : outcome }), [rows, outcome]);
   const pill = on => `text-xs px-2.5 py-1 rounded border ${on ? 'border-accent text-text bg-accent/20' : 'border-bg-border text-text-muted hover:bg-bg-hover'}`;
   const r2 = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'R';
   const money = v => (v >= 0 ? '+$' : '−$') + Math.abs(v).toFixed(0);
@@ -387,9 +392,11 @@ function Calibration({ rows }) {
         <span className="text-xs text-text-faint mr-1">Engine</span>
         {[[null, 'All'], ['0DTE', '0DTE'], ['45DTE', '45DTE']].map(([v, l]) => <button key={l} className={pill(engine === v)} onClick={() => setEngine(v)}>{l}</button>)}
         <span className="text-xs text-text-faint ml-3 mr-1">Outcome</span>
-        {[['managed', 'Managed exit'], ['held', 'Held to expiry']].map(([v, l]) => <button key={v} className={pill(outcome === v)} onClick={() => setOutcome(v)}>{l}</button>)}
+        {[['managed', 'Managed exit'], ['real', 'Real quotes · touch'], ['real-mid', 'Real quotes · mid'], ['held', 'Held to expiry']].map(([v, l]) => <button key={v} className={pill(outcome === v)} onClick={() => setOutcome(v)}>{l}</button>)}
         <span className="text-xs text-text-faint ml-3 mr-1">Entry</span>
-        {[[null, 'All'], ['ticket', 'Typed fills only']].map(([v, l]) => <button key={l} className={pill(entry === v)} onClick={() => setEntry(v)}>{l}</button>)}
+        {[[null, 'All'], ['ticket', 'Typed fills only'], ['quote', 'Quoted at scan']].map(([v, l]) => <button key={l} className={pill(entry === v)} onClick={() => setEntry(v)}>{l}</button>)}
+        <span className="text-xs text-text-faint ml-3 mr-1">Source</span>
+        {[[null, 'All'], ['scan-auto', 'Timed scans'], ['scan-app', 'App scans'], ['ticket', 'Tickets']].map(([v, l]) => <button key={l} className={pill(source === v)} onClick={() => setSource(v)}>{l}</button>)}
       </div>
       <div style={{ overflowX: 'auto' }}>
         <SuggestionsCard sg={sg} />
