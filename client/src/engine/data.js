@@ -307,6 +307,11 @@ export const MARKET_BEHAVIOUR_45DTE = {
 // bounded loss. It is the whole reason "can I just let this expire?" is a different
 // question per underlying. (Aug 2026)
 export const CASH_SETTLED_0DTE = ['SPX', 'RUT', 'NDX', 'XSP', 'VIX'];
+/** Cash-settled at the close? SPXW / NDXP-style weekly roots count as their index. */
+export const isCashSettled0 = u => {
+  const t = String(u || '').toUpperCase().trim();
+  return CASH_SETTLED_0DTE.includes(t) || CASH_SETTLED_0DTE.includes(t.replace(/[WP]$/, ''));
+};
 
 export const VIX_GAP_RATINGS = {
   'Chicken condor':         [  3,  7, 10, 10 ],

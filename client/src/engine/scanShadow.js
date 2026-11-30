@@ -167,7 +167,7 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
         hours: 6.5, hoursToBell: num(session.hoursToBell), sessionBasis: 'scan',
         regime: result.regime || null, dir: result.dirLabel || null,
         ivxEM: result.ivxEM > 0 ? +result.ivxEM.toFixed(2) : null, em365V1D: result.em365V1D > 0 ? +result.em365V1D.toFixed(2) : null,
-        exitTarget: result.exitTarget ? result.exitTarget.target : null, scan }
+        exitTarget: result.exitTarget ? (result.exitTarget.hold ? 'hold' : result.exitTarget.target) : null, scan }
     : { iv, ivr: num(data.ivr), hv: num(data.hv), vix: num(data.vix), dte: days, outlook: data.outlook || (data._trend && data._trend.outlook) || null,
         regime: result.regime || null, sessionBasis: 'scan', scan };
   const v = {

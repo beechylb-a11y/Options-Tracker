@@ -36,9 +36,13 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
   const baseRule = exitRuleFor(engine, strategy);
   // targetOverride (Oct 2026): the engine's distance-based target for 0DTE credit
   // spreads — 25% near the expected move, 50% far out of the money.
+  // targetOverride.hold (Dec 2026): cash-settled 0DTE debit verticals hold to expiry — no
+  // profit-target order. "Hold" is the default chip; a % chip still sets a target.
+  const holdOffered = !!(targetOverride && targetOverride.hold) && !tastyFly;
   const rule = tastyFly ? { ...baseRule, basis: 'max', target: 25, chips: [25, 35, 50],
     why: 'long fly: 25–50% of max profit' }
     : targetOverride && targetOverride.target ? { ...baseRule, target: targetOverride.target, why: targetOverride.why || baseRule.why }
+    : holdOffered ? { ...baseRule, why: targetOverride.why || baseRule.why }
     : baseRule;
   const qty = Math.max(1, Number(contracts) || 1);
   const pos = useMemo(() => normalisePosition({
@@ -59,21 +63,25 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
   const ladderPcts = ruleLadderPcts(rule, [25, 50, 100]);
 
   const [target, setTarget] = useState({ pct: rule.target, price: '' });
+  const [hold, setHold] = useState(holdOffered);
   const [split, setSplit] = useState(false);
   const [rows, setRows] = useState(() => ladder(qty, ladderPcts));
   // Switching structure moves the default target with it.
   useEffect(() => {
     setTarget({ pct: rule.target, price: '' });
     setRows(ladder(qty, ladderPcts));
+    setHold(holdOffered);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [strategy, engine, tastyFly, targetOverride && targetOverride.target]);
+  }, [strategy, engine, tastyFly, targetOverride && targetOverride.target, holdOffered]);
+  // Picking a % (chip, box or LMT) means a target after all.
+  const pickTarget = t => { setHold(false); setTarget(t); };
   // The stop starts at the 100%-of-premium guide; clear it for no stop.
   const [stopPct, setStopPct] = useState(String(STOP_LOSS_PCT));
   useEffect(() => { setRows(rs => ladder(qty, rs.length ? rs.map(r => r.pct) : [25, 50, 100])); }, [qty]);
 
   const priceOf = pct => snap(targetToPrice(pos, Number(pct) || 0), tick);
   const tPrice = target.price !== '' && isFinite(parseFloat(target.price)) ? parseFloat(target.price) : priceOf(target.pct);
-  const effRows = split ? rows : [{ qty, pct: Number(target.pct) || 0 }];
+  const effRows = hold ? [] : split ? rows : [{ qty, pct: Number(target.pct) || 0 }];
   const stop = stopPct !== '' && isFinite(parseFloat(stopPct)) ? snap(stopToPrice(pos, parseFloat(stopPct)), tick) : null;
 
   // The close-by DTE (45DTE) travels with the plan, so the logged notes carry it.
@@ -86,9 +94,10 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
   useEffect(() => {
     onPlan && onPlan({ rows: effRows.map(r => ({ qty: Number(r.qty) || 0, pct: Number(r.pct) || 0 })), stopPct: stopPct === '' ? '' : Math.abs(parseFloat(stopPct)),
       basis: pos.basis, closeDte: closeBy, closeLeg: closeBy ? (rule.closeLeg || null) : null, closeEt: is0 ? (rule.closeEt || null) : null,
-      priced: pricedRows, stopPrice: stop, commRoundTrip: roundTrip(qty), isCredit: pos.isCredit, entry, tick });
+      priced: pricedRows, stopPrice: stop, commRoundTrip: hold ? round2(qty * perUnit * (Number(comm) || 0)) : roundTrip(qty), isCredit: pos.isCredit, entry, tick,
+      hold, holdWhy: hold ? (rule.why || '') : null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [JSON.stringify(pricedRows), stopPct, stop, pos.basis, closeBy, rule.closeLeg, comm, qty, entry]);
+  }, [JSON.stringify(pricedRows), stopPct, stop, pos.basis, closeBy, rule.closeLeg, comm, qty, entry, hold]);
   const [showDetail, setShowDetail] = useState(false);
 
   const closeSide = pos.isCredit ? 'db' : 'cr';
@@ -153,13 +162,14 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontSize: 12, color: 'var(--c-8b949e)', marginRight: 2 }}>Target {basisWord}</span>
           {chips.map(p => (
-            <button key={p} onClick={() => setTarget({ pct: p, price: '' })} style={btn(Number(target.pct) === p && target.price === '')}>+{p}%</button>
+            <button key={p} onClick={() => pickTarget({ pct: p, price: '' })} style={btn(!hold && Number(target.pct) === p && target.price === '')}>+{p}%</button>
           ))}
+          {holdOffered && <button data-testid="pt-hold-full" onClick={() => setHold(true)} style={btn(hold)}>Hold to expiry</button>}
           <input type="number" step="5" value={target.pct} style={{ ...cell, width: 64, marginLeft: 6 }} title={`% ${basisWord}`}
-            onChange={e => setTarget({ pct: e.target.value, price: '' })} />
+            onChange={e => pickTarget({ pct: e.target.value, price: '' })} />
           <span style={{ fontSize: 12, color: 'var(--c-8b949e)' }}>% ⇄ LMT</span>
           <input type="number" step={tick} style={{ ...cell, width: 80 }} value={target.price !== '' ? target.price : priceOf(target.pct)}
-            onChange={e => { const p = parseFloat(e.target.value); const t = isFinite(p) ? priceToTarget(pos, p) : null; setTarget({ price: e.target.value, pct: t != null ? round2(t) : '' }); }} />
+            onChange={e => { const p = parseFloat(e.target.value); const t = isFinite(p) ? priceToTarget(pos, p) : null; pickTarget({ price: e.target.value, pct: t != null ? round2(t) : '' }); }} />
         </div>
         {tastyFly !== null && onTastyFly && (
           <button type="button" data-testid="tasty-fly-toggle-pt" onClick={() => onTastyFly(!tastyFly)}
@@ -168,7 +178,7 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
             {tastyFly ? '✓ ' : ''}Long-fly targets: 25–50% of max
           </button>
         )}
-        {(rule.why || !is0) && (
+        {((rule.why && !(holdOffered && !hold)) || !is0) && (
           <div style={{ fontSize: 12, color: 'var(--c-8b949e)', marginTop: 4 }} data-testid="exit-rule">
             {rule.why}{rule.why && !is0 ? ' · ' : ''}{!is0 && (closeDteIn || rule.closeDte) ? `close by ${closeDteIn || rule.closeDte} DTE${rule.closeLeg ? ' on the ' + rule.closeLeg : ''} whatever the P&L` : ''}
             {!is0 && Array.isArray(rule.closeOptions) && onCloseDte && (
@@ -180,7 +190,12 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
             )}
           </div>
         )}
-        <Result q={qty} pct={Number(target.pct) || 0} price={tPrice} />
+        {hold ? (
+          <div data-testid="pt-hold-note" className="mono" style={{ fontSize: 12.5, color: 'var(--c-a8b2be)', lineHeight: 1.65, padding: '4px 0 6px' }}>
+            <span style={{ color: 'var(--c-e6edf3)', fontWeight: 700 }}>Hold to expiry</span> — no profit-target order. It settles in cash at the close:
+            worth up to {win > 0 ? `$${win.toFixed(0)}/ct` : 'the width less the debit'}, or nothing below the long strike. Commission is paid once (on the way in).
+          </div>
+        ) : <Result q={qty} pct={Number(target.pct) || 0} price={tPrice} />}
       </>) : (<>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 4 }}>
           <span style={{ fontSize: 12, color: 'var(--c-8b949e)' }}>Tranches, target {basisWord}</span>
@@ -208,7 +223,7 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
       </>)}
 
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--c-21262d)', paddingTop: 6 }}>
-        {qty > 1 && (
+        {qty > 1 && !hold && (
           <button onClick={() => setSplit(s => !s)} style={{ ...btn(split), marginRight: 6 }}>
             {split ? '✓ Scaling out' : 'Scale out in tranches'}
           </button>
@@ -256,18 +271,19 @@ export default function ProfitTaker({ ncd, win, contracts, kelly = null, underly
     <div data-testid="pt-card">
       <div style={{ display: 'flex', gap: 22, flexWrap: 'wrap', alignItems: 'flex-start', padding: '12px 14px', borderRadius: 12, background: 'var(--c-0d1117)', border: '1px solid var(--c-21262d)' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 240px' }}>
-          <span style={cap}>Take profit at{split ? ' (T1)' : ''}</span>
+          <span style={cap}>Take profit at{split && !hold ? ' (T1)' : ''}</span>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            {holdOffered && <button data-testid="pt-hold" onClick={() => setHold(true)} style={chip(hold)}>Hold to expiry</button>}
             {chips.map(c => (
-              <button key={c} data-testid={`pt-chip-${c}`} onClick={() => { setTarget({ pct: c, price: '' }); if (split) setRows(rs => rs.map((x, j) => j === 0 ? { ...x, pct: c } : x)); }}
-                style={chip(Number(target.pct) === c && target.price === '')}>{c}%</button>
+              <button key={c} data-testid={`pt-chip-${c}`} onClick={() => { pickTarget({ pct: c, price: '' }); if (split) setRows(rs => rs.map((x, j) => j === 0 ? { ...x, pct: c } : x)); }}
+                style={chip(!hold && Number(target.pct) === c && target.price === '')}>{c}%</button>
             ))}
-            <input type="number" step="5" aria-label="Target %" value={target.pct} onChange={e => setTarget({ pct: e.target.value, price: '' })}
+            <input type="number" step="5" aria-label="Target %" value={hold ? '' : target.pct} placeholder={hold ? '—' : ''} onChange={e => pickTarget({ pct: e.target.value, price: '' })}
               style={{ ...cell, width: 64 }} />
-            {rule.why && <span style={{ fontSize: 12, color: 'var(--c-8b949e)' }}>{rule.why}</span>}
+            {rule.why && !(holdOffered && !hold) && <span style={{ fontSize: 12, color: 'var(--c-8b949e)' }}>{rule.why}</span>}
           </div>
         </div>
-        {qty > 1 && (
+        {qty > 1 && !hold && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: '0 1 170px' }}>
             <span style={cap}>In tranches</span>
             <div style={{ display: 'flex', gap: 6 }}>

@@ -2,7 +2,7 @@
 //  0DTE CALCULATION ENGINE v2
 //  Merged scoring: compression + move consumed + overnight + VWAP + VIX + gamma
 // ================================================================
-import { STRATS_0DTE, SQRT252, REGIME_CONDS, REGIME_COMMENTARY, VIX_GAP_RATINGS, MARKET_BEHAVIOUR_0DTE, PROFIT_LOCUS, CASH_SETTLED_0DTE, computeFrictions, EXIT_RULES } from './data.js';
+import { STRATS_0DTE, SQRT252, REGIME_CONDS, REGIME_COMMENTARY, VIX_GAP_RATINGS, MARKET_BEHAVIOUR_0DTE, PROFIT_LOCUS, isCashSettled0, computeFrictions, EXIT_RULES } from './data.js';
 import { blendCapture, stopLossFrac } from './capture.js';
 import { flyBand, BAND_THIN_PCT_OF_DAY } from './flyBand.js';
 import { eventRisk0DTE, nowET } from './events.js';
@@ -871,12 +871,49 @@ export function calc0DTE(inputs) {
   // What is bought is a lower breakeven and a smaller P(max loss); what is paid is premium.
   const PULLBACK_CAP = 0.40;   // of the structure's own width
   const pullbackFrac = 0.40 * Math.max(0, Math.min(1, (moveConsumed - 0.40) / 0.60));
-  // Vertical width as a multiple of dRem: credit legs sit at 1×/2×, debit legs at 0×/0.5×.
-  const vWidthMult = (legStrat === 'Bull call spread' || legStrat === 'Bear put spread') ? 0.5 : 1.0;
-  const vBufFrac = Math.min(pullbackFrac, vWidthMult * PULLBACK_CAP);
-  const vBufVix = dVixRem * vBufFrac;
-  const vBufV1d = dV1dRem * vBufFrac;
+  // ── Debit verticals at the credit width (Dec 2026) ──
+  // Bull call / bear put spreads were 0.5 × EM remaining wide (VIX ruler), so a 1-lot SPX
+  // spread risked $3,000+ on a wide day. They now use the credit spreads' fixed width,
+  // creditW ($20 SPX, $2 XSP/SPY/QQQ, $1 IWM), with the long at the money, slid in the
+  // money by the pullback buffer — capped at PULLBACK_CAP of that width (8 SPX points).
+  // The six-year 0DTE replay (tools/theta-debit-backtest.mjs, 611k trades): an ATM long at
+  // the credit width ('atm_fix') kept the engine's return and cut the worst SPX day from
+  // about −$3,750 to −$1,100 a contract; moving the long out of the money to the IVX EM
+  // (the credit-spread logic) was the worst placement on every symbol but SPX.
+  const isDebitVertical = legStrat === 'Bull call spread' || legStrat === 'Bear put spread';
+  // Credit pair: the buffer pushes the short out, a fraction of the IVX EM (≤ 0.40).
+  // Debit pair: the buffer slides the long in, in POINTS, capped at 0.40 × creditW.
+  const vBufFrac = pullbackFrac;
+  const debitBuf = Math.min(dVixRem * pullbackFrac, PULLBACK_CAP * creditW);
+  // The debit long's strike: spot slid `shift` toward the money, on the grid — but never
+  // further in than the cap (on SPX's $5 grid 8 points would round to 10, half the width).
+  const debitLong = shift => {
+    const dir = legStrat === 'Bull call spread' ? 1 : -1;
+    let lo = R(price - dir * shift);
+    if (dir * (price - lo) > PULLBACK_CAP * creditW + 1e-9) lo += dir * (roundTo > 0 ? roundTo : 0.5);
+    return lo;
+  };
 
+  // The card's plain-words line for a debit vertical: what it is and where the long sits.
+  const debitNote = arr => {
+    const lg = (arr || []).find(l => /long/i.test(l.label || ''));
+    const sh = (arr || []).find(l => /short/i.test(l.label || ''));
+    if (!lg || !sh || !(price > 0)) return '';
+    const isCall = legStrat === 'Bull call spread', nm = isCall ? 'call' : 'put';
+    const itm = isCall ? price - lg.strike : lg.strike - price;
+    const w = Math.abs(sh.strike - lg.strike);
+    const fmt = x => (Math.abs(x) < 10 ? Math.abs(x).toFixed(Math.abs(x) % 1 ? 2 : 0) : Math.abs(x).toFixed(0));
+    const where = Math.abs(itm) < 1e-9 ? `long ${nm} at the money`
+      : itm > 0 ? `long ${nm} ${fmt(itm)} in the money` : `long ${nm} ${fmt(itm)} out of the money`;
+    let txt = `Debit spread, ${where}, ${fmt(w)} wide (the credit-spread width).`;
+    if (debitBuf > 0) {
+      const capped = dVixRem * pullbackFrac > PULLBACK_CAP * creditW + 1e-9;
+      txt += ` Set toward the money by the pullback buffer — ${(moveConsumed * 100).toFixed(0)}% of the expected move already used`
+        + `${capped ? `; the slide is capped at ${(PULLBACK_CAP * 100).toFixed(0)}% of the width` : ''}.`;
+    }
+    if (itm > 0) txt += ' The in-the-money long raises the debit, which is the max loss, and cuts max profit by the same amount.';
+    return txt;
+  };
   let legs = [];
   let skewNote = '';
   if (price > 0 && D > 0) {
@@ -935,30 +972,17 @@ export function calc0DTE(inputs) {
       const isPut = legStrat === 'Bull put spread', dir = isPut ? -1 : 1, nm = isPut ? 'put' : 'call';
       const sh = R(p + dir * (ivxEM + ivxEM * vBufFrac));
       legs = [{ label: `Short ${nm}`, strike: sh }, { label: `Long ${nm}`, strike: sh + dir * creditW }];
-    } else if (legStrat === 'Bull call spread') {
-      // Long leg no longer sits at spot: the whole spread drops by the buffer, so the
-      // 0.5 EM width survives and the long has room beneath it before it goes OTM.
-      legs = [
-        leg('Long call (VIX)', p - vBufVix), leg('Short call (VIX)', p + dVixRem * 0.5 - vBufVix),
-        leg('Long call (VIX1D)', p - vBufV1d), leg('Short call (VIX1D)', p + dV1dRem * 0.5 - vBufV1d)
-      ];
-    } else if (legStrat === 'Bear put spread') {
-      legs = [
-        leg('Long put (VIX)', p + vBufVix), leg('Short put (VIX)', p - dVixRem * 0.5 + vBufVix),
-        leg('Long put (VIX1D)', p + vBufV1d), leg('Short put (VIX1D)', p - dV1dRem * 0.5 + vBufV1d)
-      ];
+    } else if (isDebitVertical) {
+      // Long at the money less the buffer; short a fixed creditW toward the trade.
+      const isCall = legStrat === 'Bull call spread', nm = isCall ? 'call' : 'put', dir = isCall ? 1 : -1;
+      const lo = debitLong(debitBuf);
+      legs = [{ label: `Long ${nm}`, strike: lo }, { label: `Short ${nm}`, strike: lo + dir * creditW }];
     }
-    if (VERTICALS.includes(legStrat) && vBufFrac > 0) {
-      const bufSide = (legStrat === 'Bull put spread' || legStrat === 'Bull call spread') ? 'below' : 'above';
-      const isDebitVert = (legStrat === 'Bull call spread' || legStrat === 'Bear put spread');
-      const wasCapped = pullbackFrac > vBufFrac + 1e-9;
-      skewNote = `Strikes buffered ${(vBufFrac * 100).toFixed(0)}% of EM remaining ${bufSide} spot `
-        + `(${(PULLBACK_CAP * 100).toFixed(0)}% of the spread's own width${wasCapped ? ', capped' : ''}) — `
-        + `${(moveConsumed * 100).toFixed(0)}% of the expected move already consumed. Width unchanged; `
-        + (isDebitVert
-          ? `the long leg starts ITM, so the debit — and therefore max loss — rises and max profit falls by the same amount`
-          : `the short leg is further OTM, so the credit is smaller and max loss (width − credit) rises slightly`);
-      if (!isDebitVert) skewNote = `Short strike pushed ${(vBufFrac * 100).toFixed(0)}% of the IVX EM further ${bufSide} spot — `
+    if (isDebitVertical) {
+      skewNote = debitNote(legs);
+    } else if (VERTICALS.includes(legStrat) && vBufFrac > 0) {
+      const bufSide = legStrat === 'Bull put spread' ? 'below' : 'above';
+      skewNote = `Short strike pushed ${(vBufFrac * 100).toFixed(0)}% of the IVX EM further ${bufSide} spot — `
         + `${(moveConsumed * 100).toFixed(0)}% of the expected move already consumed. Width stays ${creditW}; the credit is smaller.`;
     }
   }
@@ -1027,8 +1051,8 @@ export function calc0DTE(inputs) {
     const right = isCall ? 'call' : 'put';
     const build = (shift, dRem) => {
       if (isDebitVert) {
-        const lo = p + dir * shift;                        // long leg, driven ITM
-        return [leg(`Long ${right}`, lo), leg(`Short ${right}`, lo + (isCall ? 1 : -1) * dRem * 0.5)];
+        const lo = debitLong(shift);                       // long leg, driven ITM (dir: −1 bull, +1 bear)
+        return [{ label: `Long ${right}`, strike: lo }, { label: `Short ${right}`, strike: lo + (isCall ? 1 : -1) * creditW }];
       }
       const sh = p + dir * (dRem + shift);                 // credit: short leg, pushed further OTM
       return [leg(`Short ${right}`, sh), leg(`Long ${right}`, sh + dir * dRem)];
@@ -1064,7 +1088,7 @@ export function calc0DTE(inputs) {
     // round to the SAME strikes. That is the strike grid talking, not a bug, and the
     // `capped` flag below is what the UI uses to say so.
     const variant = (id, label, shift, dRem) => {
-      const cap = isDebitVert ? PULLBACK_CAP * (dRem * 0.5) : Infinity;
+      const cap = isDebitVert ? PULLBACK_CAP * creditW : Infinity;
       const eff = Math.min(shift, cap);
       // Clamp BEFORE economics so intrinsic / maxProfitCeil / rrCeil describe the legs
       // that will actually be traded, not the pre-rounding ones.
@@ -1093,7 +1117,18 @@ export function calc0DTE(inputs) {
       { ...variant('v1d', `${shiftWord} · VIX1D`, dV1dRem, dV1dRem), basis: 'shift' },
       { ...variant('vix', `${shiftWord} · VIX`, dVixRem, dVixRem), basis: 'shift' },
     ].filter(Boolean);
-    if (!isDebitVert) {
+    if (isDebitVert) {
+      // Debit verticals (Dec 2026): two choices at one fixed width — the long at the money
+      // (pullback buffer included), or slid the most the cap allows into the money. The
+      // VIX/VIX1D pairs and shifts it replaced only differed by the buffer once the width
+      // stopped scaling with the EM. A ticket saved on an old id falls back to the first.
+      const itmV = variant('itm', 'Slightly ITM', PULLBACK_CAP * creditW, dVixRem);
+      vertVariants = [
+        { id: 'engine', label: debitBuf > 0 ? 'ATM · buffered' : 'At the money', basis: 'em', shift: debitBuf, dRem: dVixRem,
+          legs: pairVix, ...economics(pairVix, dVixRem) },
+        { ...itmV, basis: 'shift' },
+      ];
+    } else {
       // Credit verticals (Oct 2026): every choice is a short-strike DISTANCE at the same
       // fixed width; the study's anchors, nearest first after the default.
       const buf = ivxEM * vBufFrac;
@@ -1122,6 +1157,14 @@ export function calc0DTE(inputs) {
   // a small credit has to be mostly kept. Credit verticals only; everything else keeps
   // its EXIT_RULES default.
   let exitTarget = null;
+  // Cash-settled debit verticals hold to expiry (Dec 2026): in the six-year replay holding
+  // beat the +50% target and the 15:30 time exit on every symbol and placement. Cash
+  // settlement makes it safe — an ITM leg settles to cash at the close, no shares. SPY,
+  // QQQ and IWM settle in shares, so they keep the take-profit default (EXIT_RULES).
+  if (isDebitVertical && isCashSettled0(underlying)) {
+    exitTarget = { hold: true, target: null,
+      why: 'cash-settled: hold to expiry, no profit-target order — beat +50% and the 15:30 exit in the 6-year replay' };
+  }
   if ((legStrat === 'Bull put spread' || legStrat === 'Bear call spread') && price > 0 && ivxEM > 0) {
     const shortLeg = legs.find(l => /short/i.test(l.label || ''));
     const otm = shortLeg ? Math.abs(shortLeg.strike - price) / ivxEM : null;
@@ -1245,7 +1288,7 @@ export function calc0DTE(inputs) {
   // P(max loss).
   let holdToExpiry = null;
   if (legs.length > 0 && price > 0 && emRemaining > 0) {
-    const isCashSettled = CASH_SETTLED_0DTE.includes(underlying);
+    const isCashSettled = isCashSettled0(underlying);
     const rightOf = l => (l.label && l.label.toLowerCase().includes('put')) ? 'put' : 'call';
     const itmLegs = legs.filter(l => rightOf(l) === 'call' ? l.strike < price : l.strike > price);
     // Not every strike decides the outcome. On a PIN structure the body is where you
