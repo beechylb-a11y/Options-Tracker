@@ -13,7 +13,7 @@ import VisionDashHero, { recentDays, monthRing, watchSymbols } from '../componen
 import { todayPnlOf, nyISODate } from '../utils/stats';
 import { liveStore } from '../live/liveStore';
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 const now = new Date('2026-11-19T16:00:00Z');   // Thu 11:00 NY
 const row = (d, p, acct = 'ibkr') => ({ 'Entry Date': d, 'Close Date': d, 'Total P&L ($)': String(p), Status: 'Closed', Account: acct });
 
@@ -39,6 +39,10 @@ describe('helpers', () => {
 
 describe('the cards', () => {
   it("today's number is the header's todayPnlOf; month and watch fill from the Journal helper and the stream", async () => {
+    // Pin the date to 19 Nov: on 1 Dec the 1 Nov close moved into last month and the
+    // month's target grew with the bank (Date only, so waitFor's timers still run).
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now);
     const today = nyISODate();
     const rows = [row(today, 185), row(today, -35), row('2026-11-01', 400)];
     liveStore.setConnection('open');
