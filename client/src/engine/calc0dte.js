@@ -8,7 +8,7 @@ import { flyBand, BAND_THIN_PCT_OF_DAY } from './flyBand.js';
 import { eventRisk0DTE, nowET } from './events.js';
 import { earningsRisk0DTE } from './earnings.js';
 import { unitsFromLegs, roundTripCommission, DEFAULT_COMMISSION } from '../utils/commission.js';
-import { deltaCrossCheck, deltaStrikePlan, strikeGrid, typedStrikeStep } from './deltaStrikes.js';
+import { deltaCrossCheck, deltaStrikePlan, strikeGrid, typedStrikeStep, parseLeg } from './deltaStrikes.js';
 import { fitToListed, normListed, unlistedLegs } from './listedStrikes.js';
 import { legQty } from './legQty.js';
 import { rangeLeft } from './creditSide';
@@ -261,19 +261,29 @@ export function gammaMoveCost(gamma, theta, atr) {
 export const LONG_GAMMA_STRATS = ['Bull call spread', 'Bear put spread', 'Long Condor - Reversed'];
 export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat }) {
   const ratio = Math.sqrt(cost);
+  // Already a long-gamma structure (a debit vertical that has run to its short strike
+  // reads short gamma): "switch to a debit spread" was the advice on a debit spread.
+  const isLongGamma = LONG_GAMMA_STRATS.includes(legStrat);
   const more = Math.round((ratio - 1) * 100);
   const pts = v => (v >= 10 ? v.toFixed(0) : v.toFixed(2));
   return {
     cost, ratio, blocked,
-    headline: `A typical day's move costs ${cost.toFixed(1)} days of the decay this ${legStrat || 'trade'} collects`,
+    headline: isLongGamma
+      ? `This ${legStrat} reads short gamma here — price is near its short strike, so it is close to its max value`
+      : `A typical day's move costs ${cost.toFixed(1)} days of the decay this ${legStrat || 'trade'} collects`,
     why: `${underlying || 'Price'} has been moving about ${pts(sd)} pts a day (ATR ${pts(atr)} ÷ ${ATR_PER_SD}), `
       + (more > 0 ? `about ${more}% more than the options are pricing` : 'about what the options are pricing')
-      + '. Short gamma loses when price moves more than the premium pays for.',
+      + (isLongGamma
+        ? '. A debit spread held to the close pays its payoff at settlement and can lose no more than the debit, so this is a warning, not a block. What matters is the price: near the short strike most of the width is already in the debit.'
+        : '. Short gamma loses when price moves more than the premium pays for.'),
     // Far past any realistic ratio usually means greeks that do not belong together
     // (stale, single-leg, or typed), not a market moving 10x its implied range.
     suspect: cost > 6,
-    notFixes: 'Moving the short strikes further out, or trading fewer contracts, does not change this — gamma and decay shrink together, so only the dollars at stake change.',
-    steps: [
+    notFixes: isLongGamma ? '' : 'Moving the short strikes further out, or trading fewer contracts, does not change this — gamma and decay shrink together, so only the dollars at stake change.',
+    steps: isLongGamma ? [
+      { kind: 'rebuild', text: 'Check the strikes against live price: if the long leg is now deep in the money, rebuild the spread at the money.' },
+      { kind: 'wait', text: 'Or Fetch Greeks again once price is back near the long strike.' },
+    ] : [
       { kind: 'switch', text: 'Switch to a structure that gains from movement (long gamma): a debit spread or a reversed condor.' },
       { kind: 'wait', text: `Wait, then Fetch Greeks again — once IV lifts or the range settles, this falls back under ${MOVE_COST_BANDS.moderate}.` },
       { kind: 'manage', text: 'If you take it anyway: smaller size, bank the first profit target, and keep the stop — a normal day is working against you.' },
@@ -2378,8 +2388,17 @@ export function calc0DTE(inputs) {
   });
 
   // ── Greeks analysis ──
+  // Net greeks from a fetch belong to the legs that were fetched. The boxes kept them
+  // when the strikes changed afterwards, so the gauges and the gamma / theta-edge gates
+  // ran on another structure's greeks (SPX 7370/7415 bull call, 1 Dec: blocked on the
+  // greeks of the strikes on the ticket before it). When the fetch's per-leg rows don't
+  // cover every leg now on the ticket, treat the greeks as missing. (Dec 2026.)
+  const _lg = Array.isArray(inputs.legGreeks) ? inputs.legGreeks.filter(Boolean) : [];
+  const _legsNow = (legs || []).map(parseLeg).filter(l => l.right && Number.isFinite(Number(l.strike)));
+  const greeksOtherStrikes = hasGreeks && _lg.length > 0 && _legsNow.length > 0
+    && !_legsNow.every(l => _lg.some(g => Math.abs(Number(g.strike) - Number(l.strike)) < 1e-6 && String(g.right || '').toUpperCase() === l.right));
   let greeks = null;
-  if (hasGreeks && atr > 0) {
+  if (hasGreeks && !greeksOtherStrikes && atr > 0) {
     const absDelta = Math.abs(delta);
     const tEdge = absDelta * atr > 0 ? thetaAbs / (absDelta * atr) : 0;
     // Signed move cost (Oct 2026): negative = short gamma. See gammaMoveCost above.
@@ -2583,6 +2602,7 @@ export function calc0DTE(inputs) {
   // ── Warnings ──
   const blockers = [];
   const warnings = [];
+  if (greeksOtherStrikes) warnings.push('Greeks are for other strikes — the strikes changed after the last fetch, so the greek gauges and gates are off until you Fetch Greeks again');
   const missingSize = win <= 0 || risk <= 0 || popFrac <= 0;
   let hardBlocker = '';
   if (!hasPrice) hardBlocker = 'Enter underlying price to generate a decision';
@@ -2637,7 +2657,12 @@ export function calc0DTE(inputs) {
   // days of the decay collected — realised movement running ~40% above implied.
   let gammaFix = null;
   if (greeks && !greeks.thetaPaid && greeks.gShort && greeks.gMag > MOVE_COST_BANDS.moderate) {
-    const blocked = greeks.gMag > MOVE_COST_BANDS.block;
+    // Never a block on a debit vertical or reversed condor (Dec 2026): defined risk,
+    // bought for the move and (cash-settled) held to the close, so the payoff at
+    // settlement is the P&L and the most it can lose is the debit. It reads short gamma
+    // only once price has run to the short strike — the trade working, not a hazard.
+    // The SPX 7370/7415 bull call of 1 Dec was blocked this way. Warning only.
+    const blocked = greeks.gMag > MOVE_COST_BANDS.block && !LONG_GAMMA_STRATS.includes(legStrat);
     if (blocked) blockers.push('Gamma risk too high');
     gammaFix = gammaFixFor({ cost: greeks.gMag, sd: greeks.moveSD, atr, blocked, underlying, legStrat });
   }

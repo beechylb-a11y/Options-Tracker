@@ -32,6 +32,8 @@ import { useVisionOn } from './ThemeToggle';
 import { computeTrend, trendLabel } from '../engine/trend';
 import { legQty } from '../engine/legQty.js';
 import { livePrice, yearsToExpiry } from '../engine/livePrice.js';
+import { quoteStale } from '../live/streamQuotes';
+import { tickerDrift } from '../engine/tickerDrift.js';
 import { RATIO_CHOICES, DEFAULT_RATIO_SPEC, ratioChoice, isProtected, ratioShape } from '../engine/ratioSpread.js';
 import { alpha, themeVarsCss } from '../utils/theme';
 import CreditSpreadPanel from './CreditSpreadPanel';
@@ -1854,6 +1856,13 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
       net: isNet, actions: isNet && canPrice ? [priceAct, openInputsAct] : [openInputsAct] });
   });
   if (gf && !gf.blocked) needs.push({ key: 'gamma', tone: 'warn', title: gf.headline, detail: gf.why, fix: gf, actions: gammaActs() });
+  // The ticket's price has drifted away from live (Dec 2026): strikes are placed for a
+  // price that is gone. SPX 7370/7415 was built at 7382.77 from the 10:36 scan and still
+  // on screen at 15:24 with SPX 7411 — the long 41 in the money, the debit unfillable.
+  const undLive = is0 && undQuote && !quoteStale(undQuote) ? (undQuote.mark ?? undQuote.last) : null;
+  const drift = is0 ? tickerDrift({ ticketPx: parseFloat(i0.price), livePx: undLive, emRem: r.emRemaining }) : null;
+  if (drift) needs.push({ key: 'drift', tone: 'warn', title: drift.title, detail: drift.detail,
+    actions: [{ label: 'Use live price and rebuild strikes', primary: true, onClick: () => { set0('price', String(+undLive.toFixed(2))); resetStrikes(); } }] });
   if (missingInputs && !hasBlocker) needs.push({ key: 'size', tone: 'warn', sizing: true,
     title: canPrice ? 'Price it from TWS — or enter sizing from your broker preview' : 'Enter sizing from your broker preview',
     detail: canPrice ? 'One press fills Net (the mid), Win, Risk and POP, and fetches the greeks. Edge score, EV and Kelly size wait on them.'

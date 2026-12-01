@@ -32,6 +32,16 @@ export function nyMinutes(now = new Date()) {
   return (Number(p.hour) % 24) * 60 + Number(p.minute);
 }
 
+/** True when every leg's expiry is an earlier New York date than `at` (legs carry 'YYYYMMDD'). */
+export function expiredBefore(legs, at = new Date()) {
+  const ex = (legs || []).map(l => String(l.expiry || '').slice(0, 8)).filter(e => /^\d{8}$/.test(e));
+  if (!ex.length) return false;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(at).map(x => [x.type, x.value]));
+  const today = `${p.year}${p.month}${p.day}`;
+  return ex.every(e => e < today);
+}
+
 const T = { exitWindow: 14 * 60 + 30, exit: 15 * 60, lastCall: 15 * 60 + 45, bell: 16 * 60 };
 const money = v => (v >= 0 ? '+$' : '−$') + Math.abs(Math.round(v)).toLocaleString();
 
@@ -55,7 +65,13 @@ export function review0(p) {
   const rule = p.targetPct > 0 ? { ...rule0, target: Math.round(+p.targetPct) } : rule0;
   const q = Math.max(1, Number(qtyOpen) || 1);
   const pos = normalisePosition({ qty: q, qtyOpen: q, entryPrice: ncd, maxProfit: entry.maxProfit > 0 ? entry.maxProfit * q : '', basis: rule.basis });
-  const pnlShare = ncd + Number(now.mark);
+  // After the bell a cash-settled position is worth its payoff at the close, not its
+  // legs' last mids: those freeze at 16:00 and the RUT 2745/2760/2780 fly of 1 Dec read
+  // +$255 from them while TWS settled it at +$370. (Dec 2026.)
+  const shape0 = payoffShape(legs, ncd);
+  const pastExpiry = expiredBefore(legs, now.at || new Date());
+  const settledCash = cashSettled(underlying) && !!shape0 && (pastExpiry || nyMinutes(now.at || new Date()) >= 16 * 60);
+  const pnlShare = settledCash ? shape0.pnlAt(now.spot) : ncd + Number(now.mark);
   const pnl$ = Math.round(pnlShare * 100 * q);
   const targetPrice = targetToPrice(pos, rule.target);
   const target$ = Math.round(pnlAt(pos, targetPrice, q));
@@ -83,12 +99,12 @@ export function review0(p) {
   const exitMin = closeEt ? (([h, m]) => h * 60 + m)(closeEt.split(':').map(Number)) : T.exit;
   const exitEt = closeEt || '15:00';
   const toExit = exitMin - mins, toBell = T.bell - mins, toLastCall = T.lastCall - mins;
-  const phase = mins >= T.bell ? 'settled' : mins >= T.lastCall ? 'last' : mins >= T.exit ? 'after-exit' : mins >= T.exitWindow ? 'exit-window' : 'open';
+  const phase = mins >= T.bell || pastExpiry ? 'settled' : mins >= T.lastCall ? 'last' : mins >= T.exit ? 'after-exit' : mins >= T.exitWindow ? 'exit-window' : 'open';
 
   out.metrics = {
     pnl$, pnlShare: +pnlShare.toFixed(4), target$, targetPrice, stop$, stopPrice, stopPct, targetLabel: `${rule.target}% of ${rule.basis === 'entry' ? 'the entry' : 'max profit'}`,
     ncd, isCredit: pos.isCredit, closePrice: +closePrice.toFixed(2), atExpiry$, max$, inside, shorts, near,
-    settle: cash ? 'cash' : 'shares', phase, minutesToExit: toExit, minutesToBell: toBell, minutesToLastCall: toLastCall, exitEt,
+    settle: cash ? 'cash' : 'shares', phase, pnlFrom: settledCash ? 'settlement' : 'mark', minutesToExit: toExit, minutesToBell: toBell, minutesToLastCall: toLastCall, exitEt,
     pnl$Lot: Math.round(pnlShare * 100),
   };
   const act = (action, tone, headline) => { out.action = action; out.tone = tone; out.headline = headline; };
@@ -101,7 +117,7 @@ export function review0(p) {
 
   if (phase === 'settled') {
     act('record-expiry', 'grey', cash ? 'Expired — record the cash settlement' : 'Expired — check what was exercised or assigned');
-    S.push(cash ? `Settled at ${money(atExpiry$ ?? pnl$)} if price closed here. Record it on the Sell ticket with Expired.`
+    S.push(cash ? `Settled at ${money(atExpiry$ ?? pnl$)} at ${underlying} ${Number(now.spot).toFixed(2)}, its last price. Record it on the Sell ticket with Expired — it pulls the official close from TWS.`
       : `Settles into shares: any in-the-money leg was exercised or assigned — check TWS for a stock position before the next open.`);
     return out;
   }
