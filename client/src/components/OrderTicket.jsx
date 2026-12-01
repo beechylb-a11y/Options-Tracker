@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { fetchSettlement, settlementIndex } from '../utils/settlement';
 import Modal from './Modal';
 import { api } from '../utils/api';
 import { unitsFromTicket, roundTripCommission, oneSideCommission } from '../utils/commission';
@@ -305,6 +306,19 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
     } catch (e) { setMsg({ err: true, text: 'TWS fetch failed: ' + e.message }); }
   }
 
+  // Expired and cash settled (Dec 2026): pull the settlement the way TWS fills are
+  // pulled — the legs' intrinsic value at the index close on the expiry date.
+  const canSettle = !isManual && !!settlementIndex(pos.underlying);
+  const [settle, setSettle] = useState(null);    // fetchSettlement() result, or { busy: true }
+  async function pullSettlement() {
+    let bridgeUrl = '';
+    try { bridgeUrl = localStorage.getItem('bridgeUrl') || ''; } catch (e) { /* private mode */ }
+    setSettle({ busy: true });
+    const s = await fetchSettlement({ bridgeUrl, pos, notes: position.Notes ?? position.notes ?? '' });
+    setSettle(s);
+    if (s.ok) setRows([{ qty: pos.qtyOpen || 1, pct: '', price: '', status: 'Filled', fill: s.fill, settled: true }]);
+  }
+
   function persistPlan(remaining, openAfter) {
     const rowsOut = remaining.map(r => ({ qty: Number(r.qty) || 0, pct: parseFloat(r.pct) || 0 }));
     savePlan(pos.timestamp, { rows: rowsOut, stopPct, openAtSave: openAfter });
@@ -335,6 +349,8 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
         const outcome = (pnlAt(pos, p, q) - fees) >= 0 ? 'win' : 'loss';
         const label = expired
           ? `Expired — settlement value ${isFinite(p) ? p.toFixed(2) : '—'}`
+            + (r.settled && settle && settle.ok && Math.abs(p - settle.fill) <= 0.004
+              ? ` — TWS ${settle.index} close ${settle.close.toFixed(2)} on ${settle.day} (${settle.line})` : '')
           : r.tws && twsClose
             ? `T${n} TWS fill @ ${p.toFixed(2)} ${side} (plan ${pctTxt}@ ${limTxt}) · ${outcome} — TWS ${twsClose.date} ${twsClose.time} ET, IBKR commission [${twsClose.keys.join(' ')}]`
             : r.completed && twsDone && atTarget(r)
@@ -557,7 +573,9 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
                 const on = !expired;
                 setExpired(on);
                 if (on) setRows([{ qty: pos.qtyOpen || 1, pct: '', price: '', status: 'Filled', fill: '' }]);
-                else setRows(ladder(pos.qtyOpen || 1, PRESETS[Object.keys(PRESETS)[0]].pcts).map(r => mkRow(r.qty, r.pct)));
+                if (on && canSettle) pullSettlement();
+                if (!on) setSettle(null);
+                if (!on) setRows(ladder(pos.qtyOpen || 1, PRESETS[Object.keys(PRESETS)[0]].pcts).map(r => mkRow(r.qty, r.pct)));
               }}
               title="The trade ran to the bell instead of being traded out: no closing leg, no closing commission, and no target was hit."
               style={{ fontSize: 12, padding: '3px 8px', borderRadius: 5, cursor: 'pointer', fontWeight: expired ? 700 : 400,
@@ -565,7 +583,13 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
                 background: expired ? 'var(--c-1f1a0d)' : 'transparent', color: expired ? 'var(--c-d29922)' : 'var(--c-c9d1d9)' }}>
               {expired ? '✓ Expired' : 'Expired'}
             </button>
-            {!isManual && (
+            {expired && canSettle && (
+              <button onClick={pullSettlement} data-testid="tws-settlement" disabled={!!(settle && settle.busy)}
+                title="The legs' value at the index close on the expiry date, from TWS"
+                style={{ marginLeft: 'auto', fontSize: 12, padding: '3px 8px', borderRadius: 5, border: '1px solid var(--c-2f81f7)', background: 'var(--c-0d1a2e)', color: 'var(--c-58a6ff)', cursor: 'pointer' }}>
+                {settle && settle.busy ? 'Pulling…' : '⚡ TWS settlement'}</button>
+            )}
+            {!isManual && !(expired && canSettle) && (
               <button onClick={fetchFills} style={{ marginLeft: 'auto', fontSize: 12, padding: '3px 8px', borderRadius: 5, border: '1px solid var(--c-2f81f7)', background: 'var(--c-0d1a2e)', color: 'var(--c-58a6ff)', cursor: 'pointer' }}>⚡ TWS fills</button>
             )}
           </div>
@@ -575,12 +599,29 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
               Recording an expiry on all {pos.qtyOpen} open. Put the structure's <b>settlement value</b> in Fill @ —
               what the legs were worth at the close, not zero unless it really expired worthless.
               Commission is the entry only; there is no closing leg to pay for.
-              {' '}{/^(SPX|XSP|RUT|NDX|VIX)$/i.test(pos.underlying || '')
+              {' '}{/^(SPX|SPXW|XSP|RUT|RUTW|NDX|NDXP|VIX)$/i.test(pos.underlying || '')
                 ? `${pos.underlying} is cash settled, so this is the whole story.`
                 : `${pos.underlying || 'This underlying'} settles into shares — any ITM leg is exercised or assigned, so check what stock position that left you holding.`}
             </div>
           )}
 
+          {expired && settle && !settle.busy && (settle.ok ? (() => {
+            const typed = rows[0] && rows[0].fill !== '' && Math.abs(parseFloat(rows[0].fill) - settle.fill) > 0.004;
+            return (
+              <div data-testid="tws-settle-note" style={{ padding: '8px 10px', borderRadius: 8, marginBottom: 10, fontSize: 12.5, lineHeight: 1.5,
+                background: typed || settle.amWarn ? 'var(--c-1f1a0d)' : 'var(--c-0d2818)', border: `1px solid ${typed || settle.amWarn ? 'var(--c-9e6a03)' : 'var(--c-238636)'}`,
+                color: typed || settle.amWarn ? 'var(--c-e3b341)' : 'var(--c-3fb950)' }}>
+                ⚡ {settle.index} closed {settle.close.toFixed(2)} on {settle.day} (TWS daily bar) · legs from the {settle.legSource}:{' '}
+                <span className="mono">{settle.line}</span> {pos.isCredit ? 'debit' : 'credit'} — filled in below.
+                {typed && <> <b>The value below differs ({parseFloat(rows[0].fill).toFixed(2)}).</b></>}
+                {settle.amWarn && <> <b>Third Friday:</b> if these were the AM-settled monthlies rather than the PM weeklies, they settled on that morning&apos;s opening print, not the close — check TWS before recording.</>}
+              </div>
+            );
+          })() : (
+            <div data-testid="tws-settle-note" style={{ padding: '8px 10px', borderRadius: 8, marginBottom: 10, fontSize: 12.5, background: 'var(--c-1f1a0d)', border: '1px solid var(--c-9e6a03)', color: 'var(--c-e3b341)' }}>
+              ⚡ {settle.reason}
+            </div>
+          ))}
           {twsDone && !twsNote && (
             <div data-testid="tws-completed" style={{ padding: '8px 10px', borderRadius: 8, marginBottom: 10, fontSize: 12.5, background: 'var(--c-1f1a0d)', border: '1px solid var(--c-9e6a03)', color: 'var(--c-e3b341)' }}>
               ⚡ TWS completed orders: {twsDone.action} {twsDone.qty} @ {twsDone.avgPrice.toFixed(2)} limit, filled {twsDone.date} {twsDone.time} ET — filled in below.
