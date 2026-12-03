@@ -20,7 +20,7 @@ import { rollChain } from '../engine/rollChain';
 import { checkupFor } from './Checkup45';
 import { TicketHeader, PnlLadder, RollBeforeAfter } from './TicketVisual';
 import { legsFromNotes } from '../utils/positionMatch';
-import { comboTranches, closingFills, closingFromCompleted } from '../utils/fillMatch';
+import { comboTranches, closingFills, closingFromCompleted, rollFills } from '../utils/fillMatch';
 import { alpha } from '../utils/theme';
 
 // SELL ticket — modelled on the IBKR order ticket. Two jobs:
@@ -48,6 +48,9 @@ const lbl = { fontSize: 11.5, color: 'var(--c-a8b2be)', display: 'block', margin
 // TWS paper login now, so it reads fills like any other account (Oct 2026 — the TWS
 // fills button and the closing-fill lookup were hidden for it).
 const MANUAL_ACCOUNT_PREFIXES = [];
+// "20270108" or "2027-01-08" → "8 Jan".
+const fmtExpShort = e => { const d = String(e || '').replace(/-/g, ''); if (!/^\d{8}$/.test(d)) return e || '';
+  return `${+d.slice(6, 8)} ${new Date(Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, 1)).toLocaleDateString('en-AU', { month: 'short', timeZone: 'UTC' })}`; };
 
 
 // The ticket prices off what was GOT (Oct 2026). OpenPositions rows arrive converted;
@@ -433,7 +436,42 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
     return () => { live = false; };
   }, [pos.ticketRef]);   // eslint-disable-line react-hooks/exhaustive-deps
   const rs = isFinite(closeAt) && openNcd != null && carriedNcd != null ? rollSummary({ ...pos, priorBasis }, rq, closeAt, openNcd, carriedNcd) : null;
-  const rollFees = rtFees(rq);   // the old ticket's round trip: its entry and this close
+  // The roll TWS traded (Dec 2026): the Roll tab had only live quotes to fill its prices
+  // from. "⚡ TWS fill" reads the bridge's executions (TWS + its journal) and fills the
+  // contracts, both prices, the new expiry and strikes from the roll that filled.
+  const [twsRoll, setTwsRoll] = useState(null);           // rollFills() result
+  const [rollFillMsg, setRollFillMsg] = useState('');
+  async function pullRollFill() {
+    let bridgeUrl = '';
+    try { bridgeUrl = localStorage.getItem('bridgeUrl') || ''; } catch (e) { /* private mode */ }
+    if (!bridgeUrl) { setRollFillMsg('Set the IBKR Bridge URL in Settings first.'); return; }
+    setRollFillMsg('Reading TWS fills…');
+    try {
+      const d = await (await fetch(bridgeUrl + '/api/executions?all=1', { headers: { 'ngrok-skip-browser-warning': '1' } })).json();
+      const f = rollFills(comboTranches(d.fills || []), {
+        underlying: pos.underlying, strikes: oldStrikes, isCredit: pos.isCredit, entryDate: pos.entryDate || '',
+        recordedNotes: (position.closes || []).map(c0 => c0.notes || ''),
+      });
+      if (!f) {
+        setTwsRoll(null);
+        setRollFillMsg(`No ${pos.underlying} ${oldStrikes.join('/')} roll found in TWS fills since ${pos.entryDate || 'entry'} (TWS and the bridge log reach back 120 days while the bridge runs). Type the prices from the TWS Trades window.`);
+        return;
+      }
+      setTwsRoll(f);
+      const sortedOld = [...oldStrikes].sort((a, b) => a - b);
+      const sameCount = f.newStrikes.length === sortedOld.length;
+      setRoll(r => ({ ...r, qty: String(Math.min(f.qty, pos.qtyOpen)), closeAt: f.closeAt.toFixed(2), openAt: f.openAt.toFixed(2),
+        openSide: f.openSide, expiry: f.expiry,
+        strikes: sameCount ? oldStrikes.map(s0 => String(f.newStrikes[sortedOld.indexOf(s0)])) : r.strikes }));
+      setRollFillMsg(`TWS ${f.shape === 'combo' ? 'rolled' : 'closed and reopened'} ${f.qty} on ${f.date} ${f.time} ET: closed ${fmtExpShort(f.oldExpiry)} @ ${f.closeAt.toFixed(2)} ${side}, opened ${fmtExpShort(f.expiry)} @ ${f.openAt.toFixed(2)} ${f.openSide} · IBKR commission $${(f.closeFees + f.openFees).toFixed(2)} — filled in below`
+        + (sameCount ? '' : ' (strike count changed: set the new strikes by hand)'));
+    } catch (e) { setRollFillMsg('TWS fetch failed: ' + e.message); }
+  }
+  // The old ticket's commission: its entry (recorded fills, else the rate) and the close —
+  // IBKR's figure for the closing legs when the roll came from TWS, else the rate.
+  const rollFees = twsRoll && twsRoll.qty > 0
+    ? round2((entryFeeLot != null ? entryFeeLot * rq : oneSideCommission(units, rq, commission)) + (twsRoll.closeFees / twsRoll.qty) * rq)
+    : rtFees(rq);
   const [carriedMsg, setCarriedMsg] = useState('');
   async function carriedFromBridge() {
     const bridgeUrl = localStorage.getItem('bridgeUrl') || '';
@@ -452,7 +490,8 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
     if (!rs || rq <= 0) return;
     setBusy(true); setMsg(null);
     const snapV = snapRef.current || {};
-    const halfFees = rtFees(rq);
+    const halfFees = rollFees;
+    const twsTxt = twsRoll ? ` TWS roll fill ${twsRoll.date} ${twsRoll.time} ET, IBKR commission [${twsRoll.keys.join(' ')}].` : '';
     // Entry spot / IV for the new ticket: whatever the vol surface has returned,
     // waiting at most 15s more — a roll must never hang on the bridge.
     const es = await Promise.race([
@@ -469,7 +508,7 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
         // through at their entry, so each ticket holds only its own P&L.
         closeDate, closePrice: rs.closeFull, qtyClosed: rq, fees: halfFees,
         grossPnl: round2(rs.realised),
-        notes: [`ROLLED → ${newLegs}${roll.expiry ? ' exp ' + roll.expiry : ''} @ ${Math.abs(rs.openFull).toFixed(2)} ${rs.openFull >= 0 ? 'cr' : 'db'} (net roll ${rs.net >= 0 ? rs.net.toFixed(2) + ' cr' : Math.abs(rs.net).toFixed(2) + ' db'}).${carriedTxt}`, notes].filter(Boolean).join(' — '),
+        notes: [`ROLLED → ${newLegs}${roll.expiry ? ' exp ' + roll.expiry : ''} @ ${Math.abs(rs.openFull).toFixed(2)} ${rs.openFull >= 0 ? 'cr' : 'db'} (net roll ${rs.net >= 0 ? rs.net.toFixed(2) + ' cr' : Math.abs(rs.net).toFixed(2) + ' db'}).${carriedTxt}${twsTxt}`, notes].filter(Boolean).join(' — '),
         account: pos.account,
         sessionHigh: snapV.sessionHigh ?? null, sessionLow: snapV.sessionLow ?? null,
         closeVix: snapV.closeVix ?? null, closeIV: snapV.closeIV ?? null,
@@ -483,10 +522,12 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
         // Max profit/risk are left blank on purpose: they depend on leg types and
         // widths the roll ticket does not model. Open the new legs in the engine
         // for those; % targets fall back to the entry credit meanwhile.
-        notes: `Rolled from TICKET-${oldRef} (${pos.legs}, entry ${Math.abs(pos.ncd).toFixed(2)} ${pos.isCredit ? 'cr' : 'db'}). `
+        notes: (twsRoll && twsRoll.legsLine && !partial ? `Legs: ${twsRoll.legsLine}\n` : '')
+          + `Rolled from TICKET-${oldRef} (${pos.legs}, entry ${Math.abs(pos.ncd).toFixed(2)} ${pos.isCredit ? 'cr' : 'db'}). `
           + `Closed old @ ${rs.closeFull.toFixed(2)} ${side}, realised ${fmt$(rs.realised - halfFees)} on ${rq}. `
           + `Opened new @ ${Math.abs(rs.openFull).toFixed(2)} ${rs.openFull >= 0 ? 'cr' : 'db'}${roll.expiry ? ', exp ' + roll.expiry : ''}.${carriedTxt} `
           + `Net roll ${rs.net >= 0 ? rs.net.toFixed(2) + ' cr' : Math.abs(rs.net).toFixed(2) + ' db'}; cumulative basis ${rs.cumulative.toFixed(2)} ${rs.cumulative >= 0 ? 'cr' : 'db'}.`
+          + twsTxt
           + (notes ? '\n\n--- My notes ---\n' + notes : ''),
         account: pos.account, timestamp: new Date().toISOString(),
         price: es.spot || snapV.closeUnderlyingPrice || '', iv: es.iv || '', vix: snapV.closeVix || '',
@@ -755,6 +796,12 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
               isCredit={pos.isCredit} basis={priorBasis != null ? priorBasis : (pos.ncd || 0)} selected={roll.expiry}
               onPick={iso => setRoll(r => ({ ...r, expiry: iso }))} />
           )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '4px 0 10px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, color: 'var(--c-8b949e)' }}>Rolled in TWS already?</span>
+            <button onClick={pullRollFill} type="button" data-testid="roll-tws-fill" disabled={isManual}
+              style={{ fontSize: 12, padding: '3px 8px', borderRadius: 5, border: '1px solid var(--c-2f81f7)', background: 'var(--c-0d1a2e)', color: 'var(--c-58a6ff)', cursor: isManual ? 'default' : 'pointer', opacity: isManual ? 0.5 : 1 }}>⚡ TWS fill</button>
+            {rollFillMsg && <span data-testid="roll-tws-msg" style={{ fontSize: 12, color: twsRoll ? 'var(--c-3fb950)' : 'var(--c-d29922)', flexBasis: '100%' }}>{rollFillMsg}</span>}
+          </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
             <div><label style={lbl}>Contracts to roll</label>
               <input type="number" min="1" max={pos.qtyOpen} value={roll.qty} onChange={e => setRoll(r => ({ ...r, qty: e.target.value }))} style={inp} /></div>

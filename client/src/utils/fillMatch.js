@@ -143,6 +143,7 @@ export function comboTranches(executions) {
       legs: legs.map(l => ({
         strike: num(l.strike), right: l.right || '', expiry: String(l.expiry || '').slice(0, 8),
         side: String(l.side || '').toUpperCase(), qty: Math.round(l.qty), price: l.price,
+        commission: num(l.commission) || 0,
       })).sort((a, b) => a.strike - b.strike),
       execIds: legs.map(l => l.execId).filter(Boolean),
       // The combo quote the bridge read when TWS reported this fill (staged orders
@@ -325,6 +326,9 @@ export function closingFills(tranches, { underlying, strikes = [], isCredit, ent
   const mine = (tranches || []).filter(tr =>
     symOf(tr.underlying) === symOf(underlying)
     && tr.strikes.join('/') === want
+    // A fill with legs on two expiries is a roll, not a close (Dec 2026): a roll out in
+    // time keeps the strikes, so on a net debit it would pass as a close at the roll's net.
+    && expiriesOf(tr).length < 2
     // Entry was a credit (+): the close is a debit (−). Entry a debit: the close is a credit.
     && (isCredit ? tr.netPrice < 0 : tr.netPrice > 0)
     && (!entryDate || tr.date >= entryDate)
@@ -371,4 +375,73 @@ export function closingFromCompleted(orders, { underlying, strikes = [], isCredi
     date: t.slice(0, 4) && `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}`, time: (/\d{2}:\d{2}(:\d{2})?/.exec(t) || [''])[0].slice(0, 5),
     keys: mine.map(o => `co:${o.permId}`), action: last.action,
   };
+}
+
+// ── Rolls (Dec 2026) ──
+const expiriesOf = tr => [...new Set((tr.legs || []).map(l => l.expiry).filter(Boolean))].sort();
+const legNet = (legs, lots) => legs.reduce((a, l) => a + (l.side === 'SLD' ? 1 : -1) * l.price * l.qty, 0) / (lots || 1);
+const legFees = legs => legs.reduce((a, l) => a + (Number(l.commission) || 0), 0);
+const isoOf = ymd => (/^\d{8}$/.test(ymd) ? `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}` : '');
+const daysApart = (a, b) => Math.abs(Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5;
+// "-1 7460C 20270115 / +1 7625C 20270115": the ticket's Legs line, per lot.
+const legsLine = (legs, lots) => legs.slice().sort((a, b) => a.strike - b.strike)
+  .map(l => `${l.side === 'SLD' ? '-' : '+'}${Math.round(l.qty / (lots || 1))} ${l.strike}${l.right} ${l.expiry}`).join(' / ');
+const strikeSet = legs => [...new Set(legs.map(l => l.strike).filter(s => s > 0))].sort((a, b) => a - b);
+
+/**
+ * The TWS fill(s) that ROLLED a ticket out in time (Dec 2026). SPX 7460/7625 was rolled
+ * 8 Jan → 15 Jan as one four-leg combo in TWS; the Roll tab only had live quotes to fill
+ * its prices from, so the record would have been a mid, not what TWS traded.
+ *
+ * Two shapes are recognised, both on or after the entry date and not yet recorded:
+ *   1. one combo with legs on two expiries — the ticket's strikes on the old expiry,
+ *      on the closing side, and the new legs on the other expiry;
+ *   2. two orders — a close on the ticket's strikes (one expiry), then an opening fill
+ *      on the same side as the entry, on a later expiry, the same day or after.
+ *
+ * @param tranches  comboTranches() output
+ * @param t         { underlying, strikes:[], isCredit, entryDate 'YYYY-MM-DD', recordedNotes:[] }
+ * @returns { shape: 'combo'|'two', qty, closeAt (close side, positive), openAt (positive),
+ *            openSide 'cr'|'db', oldExpiry, expiry 'YYYY-MM-DD', newStrikes:[], closeFees,
+ *            openFees, legsLine (the new ticket's Legs line), date, time, keys:[] } | null — the latest roll found.
+ */
+export function rollFills(tranches, { underlying, strikes = [], isCredit, entryDate = '', recordedNotes = [] } = {}) {
+  const want = [...new Set((strikes || []).map(Number).filter(x => x > 0))].sort((a, b) => a - b).join('/');
+  const done = new Set((recordedNotes || []).join(' ').split(/[\s\[\],]+/).filter(Boolean));
+  const pool = (tranches || []).filter(tr => symOf(tr.underlying) === symOf(underlying)
+    && (!entryDate || tr.date >= entryDate) && !done.has(tr.key) && Array.isArray(tr.legs) && tr.legs.length);
+  const closes = net => (isCredit ? net < 0 : net > 0);
+  const found = [];
+  // 1. one combo across two expiries
+  for (const tr of pool) {
+    const ex = expiriesOf(tr);
+    if (ex.length !== 2) continue;
+    for (const oldEx of ex) {
+      const oldLegs = tr.legs.filter(l => l.expiry === oldEx);
+      const newLegs = tr.legs.filter(l => l.expiry !== oldEx);
+      if (strikeSet(oldLegs).join('/') !== want) continue;
+      const closeNet = legNet(oldLegs, tr.lots), openNet = legNet(newLegs, tr.lots);
+      if (!closes(closeNet)) continue;
+      found.push({ shape: 'combo', qty: tr.lots, closeAt: +Math.abs(closeNet).toFixed(2), openAt: +Math.abs(openNet).toFixed(2),
+        openSide: openNet >= 0 ? 'cr' : 'db', oldExpiry: oldEx, expiry: isoOf(newLegs[0].expiry), newStrikes: strikeSet(newLegs),
+        closeFees: +legFees(oldLegs).toFixed(2), openFees: +legFees(newLegs).toFixed(2), legsLine: legsLine(newLegs, tr.lots),
+        date: tr.date, time: tr.time, keys: [tr.key] });
+      break;
+    }
+  }
+  // 2. a close, then an opening fill on a later expiry
+  for (const c of pool) {
+    const ex = expiriesOf(c);
+    if (ex.length !== 1 || c.strikes.join('/') !== want || !closes(c.netPrice)) continue;
+    const o = pool.find(tr => tr !== c && expiriesOf(tr).length === 1 && expiriesOf(tr)[0] > ex[0]
+      && (tr.date + tr.time) >= (c.date + c.time) && daysApart(c.date, tr.date) <= 7
+      && (isCredit ? tr.netPrice > 0 : tr.netPrice < 0) && tr.lots === c.lots && tr.legs.length === c.legs.length);
+    if (!o) continue;
+    found.push({ shape: 'two', qty: c.lots, closeAt: +Math.abs(c.netPrice).toFixed(2), openAt: +Math.abs(o.netPrice).toFixed(2),
+      openSide: o.netPrice >= 0 ? 'cr' : 'db', oldExpiry: ex[0], expiry: isoOf(expiriesOf(o)[0]), newStrikes: o.strikes,
+      closeFees: +legFees(c.legs).toFixed(2), openFees: +legFees(o.legs).toFixed(2), legsLine: legsLine(o.legs, o.lots),
+      date: o.date, time: o.time, keys: [c.key, o.key] });
+  }
+  if (!found.length) return null;
+  return found.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))[found.length - 1];
 }

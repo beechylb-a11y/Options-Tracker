@@ -140,3 +140,18 @@ export function tapeLines(quotes, et) {
   }
   return lines;
 }
+
+/**
+ * A pass that takes longer than `ms` is given up on (Dec 2026). The tracker runs one
+ * marking pass at a time; a pass that never came back left it "busy" for good — from
+ * 30 Nov 14:55 ET (TWS dropped mid-afternoon) no verdict was marked again, while the
+ * timed scans and the end of day kept running, so 1–2 Dec closed every 0DTE track as
+ * "no marks before the bell". Resolves { ok, value } or { ok: false, timedOut: true }.
+ */
+export function withDeadline(promise, ms) {
+  let t;
+  const late = new Promise(res => { t = setTimeout(() => res({ ok: false, timedOut: true }), ms); });
+  return Promise.race([Promise.resolve(promise).then(value => ({ ok: true, value }), error => ({ ok: false, error })), late])
+    .finally(() => clearTimeout(t));
+}
+export const TICK_DEADLINE_MS = 4 * 60000;
