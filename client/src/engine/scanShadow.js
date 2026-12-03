@@ -12,6 +12,7 @@
 import { shadowLegs, shadowSig, fairNet0, fairNet45 } from './shadow.js';
 import { defaultHalfSpread } from './managed.js';
 import { scanConfidence } from './scanConfidence.js';
+import { edgeTooLow } from './edgeGate.js';
 
 export const SCAN_SOURCE = { auto: 'scan-auto', app: 'scan-app' };
 
@@ -23,6 +24,9 @@ export function scanCategory(result) {
   if (!result) return null;
   if (result.hardBlocker || (Array.isArray(result.blockers) && result.blockers.length)) return 'blocked';
   if (result.setup === 'No setup' || result.bestRating === 'POOR') return 'pass';
+  // Minimum edge score (Dec 2026, accepted suggestion "edge"): a scan's edge score is
+  // its setup score, and under the floor it is a pass like a ticket.
+  if (edgeTooLow(result.setupScore)) return 'pass';
   return 'trade';
 }
 

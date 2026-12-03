@@ -14,11 +14,13 @@ const Q = { [quoteKey(6700, 'P')]: { bid: 1.0, ask: 1.2 }, [quoteKey(6740, 'P')]
 
 describe('scan category', () => {
   it('keeps blocked and low-score rows — never unsized, since no scan is sized', () => {
-    expect(scanCategory(condor)).toBe('trade');
+    // Setup score 42 is under the edge floor of 75 (accepted Dec 2026): a pass.
+    expect(scanCategory(condor)).toBe('pass');
+    expect(scanCategory({ ...condor, setupScore: 80 })).toBe('trade');
     expect(scanCategory({ ...condor, hardBlocker: 'Event day' })).toBe('blocked');
     expect(scanCategory({ ...condor, blockers: ['Theta edge too weak'] })).toBe('blocked');
     expect(scanCategory({ ...condor, setup: 'No setup' })).toBe('pass');
-    expect(scanVerdict({ ...condor, warnings: ['wide'] })).toBe('Trade with caution');
+    expect(scanVerdict({ ...condor, setupScore: 80, warnings: ['wide'] })).toBe('Trade with caution');
   });
 });
 
@@ -64,7 +66,7 @@ describe('scanShadowRow', () => {
     expect(v.entrySource).toBe('quote');
     expect(v.entryNet).toBe(2.2);
     expect(v.entryHalfSpread).toBe(0.4);
-    expect(v.category).toBe('trade');
+    expect(v.category).toBe('pass');          // edge 42 < 75 (accepted Dec 2026)
     expect(v.edgeScore).toBe(42);
     expect(v.inputs.scan).toMatchObject({ source: 'scan-auto', slot: '10:30', rank: 3, of: 5, setupScore: 42 });
     expect(v.inputs.scan.quote.open).toBe(2.2);
@@ -114,7 +116,7 @@ describe('recordScanResults', () => {
     const r = await recordScanResults({ mode: '0dte', results, bridgeUrl: 'http://b', post: async v => posted.push(v), source: 'scan-app', fetchImpl: fakeBridge(log), now: AT, scanAt: AT });
     expect(r.recorded).toBe(2);
     expect(r.quoted).toBe(2);
-    expect(posted.map(p => p.category)).toEqual(['trade', 'blocked']);
+    expect(posted.map(p => p.category)).toEqual(['pass', 'blocked']);   // edge 42 < 75
     expect(posted[0].inputs.scan).toMatchObject({ rank: 1, of: 2 });
     const quoteCalls = log.filter(([u]) => u === '/api/quotes');
     expect(quoteCalls).toHaveLength(1);

@@ -4,6 +4,7 @@ import { VerdictTitle, EdgeRow, MoreMenu, METRIC, fmtYmd } from './EngineVisual'
 import ExitPlanCard from './ExitPlanCard';
 import { normalisePosition, planText, savePlan } from '../utils/ticketMath';
 import ReactDOM from 'react-dom';
+import { edgePassVerdict } from '../engine/edgeGate';
 import { calc0DTE } from '../engine/calc0dte';
 import { calc45DTE } from '../engine/calc45dte';
 import { UNDERLYING_LIST, resolveCashType, exitRuleFor, EXIT_RULES } from '../engine/data';
@@ -1687,10 +1688,9 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
     // A setup can score well and still lose money at the price on the ticket. EV
     // after commission is the last word on whether to enter at this fill.
     : !(r.ev > 0) ? { word: 'Pass at this price', tone: 'pass' }
-    : bannerGrade === 'strong' ? { word: 'Take the trade', tone: 'grade' }
-    : bannerGrade === 'decent' ? { word: 'Take the trade', tone: 'grade' }
-    : bannerGrade === 'marginal' ? { word: 'Take it smaller, or pass', tone: 'grade' }
-    : { word: 'Pass on this one', tone: 'grade' };
+    // Minimum edge score (Dec 2026, accepted suggestion "edge"): under 75 is a pass.
+    // That retires "Take the trade" at 55–74 and "Take it smaller, or pass" at 35–54.
+    : edgePassVerdict(compositeScore) || { word: 'Take the trade', tone: 'grade' };
   const vTone = verdict.tone === 'pass'
     ? { color: 'var(--c-e3833c)', bg: 'linear-gradient(180deg,var(--c-24160c) 0%,var(--c-170f0a) 100%)', border: 'var(--c-9a4f1c)' }
     : verdict.tone === 'bad'
