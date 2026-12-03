@@ -1,3 +1,4 @@
+import { requestAnalyticsSection } from '../utils/analyticsJump';
 import React, { useState, useEffect, useMemo } from 'react';
 import { BarChart, Bar, ComposedChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, ReferenceLine } from 'recharts';
 import { TrendingUp, TrendingDown, Target, DollarSign, Percent, Activity, Flame, Calendar } from 'lucide-react';
@@ -280,7 +281,8 @@ export default function Dashboard({ authenticated, account, accounts = [], onAcc
       {/* Vision: the three headline cards first (today, month vs target, watching). */}
       {visionOn && dashTab === 'overview' && (
         <VisionDashboard authenticated={authenticated} account={account} accounts={accounts} onAccountsChange={onAccountsChange} closedTrades={closedTrades}
-          tracker={tracker} decisions={decisions} config={config} onTab={setDashTab} onOpenEngine={onNavigate ? () => onNavigate('decision') : null} />
+          tracker={tracker} decisions={decisions} config={config} onTab={setDashTab} onOpenEngine={onNavigate ? () => onNavigate('decision') : null}
+          onOpenAnalytics={onNavigate ? id => { requestAnalyticsSection(id); onNavigate('analytics'); } : null} />
       )}
 
       {/* The macro calendar: its own place on Expiring; on Overview only when something

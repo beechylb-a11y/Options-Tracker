@@ -842,3 +842,24 @@
 :root[data-vision="on"]:not(#_) .vis-eng-row2 { grid-template-columns: minmax(300px, 350px) minmax(0, 1fr); }
 :root[data-vision="on"]:not(#_) .vis-eng-row2 > .vis-eng-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 :root[data-vision="on"]:not(#_) .vis-eng-row3 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+
+/* ── Overview by theme (Dec 2026): Now / Open / Results / Analytics bands ── */
+:root[data-vision="on"]:not(#_) .vd-bands { display: flex; flex-direction: column; gap: 16px; margin-bottom: 22px; }
+:root[data-vision="on"]:not(#_) .vd-band { display: flex; align-items: baseline; gap: 10px; margin: 6px 6px -4px; font-size: 13px; color: rgba(255, 255, 255, 0.62); }
+:root[data-vision="on"]:not(#_) .vd-band b { font-size: 16px; font-weight: 600; color: #fff; }
+:root[data-vision="on"]:not(#_) .vd-row { display: grid; gap: 18px; align-items: stretch; }
+:root[data-vision="on"]:not(#_) .vd-row > * { min-width: 0; }
+:root[data-vision="on"]:not(#_) .vd-row-now { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+:root[data-vision="on"]:not(#_) .vd-row-open { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+:root[data-vision="on"]:not(#_) .vd-row-results { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.4fr) minmax(0, 0.9fr) minmax(0, 1.3fr); }
+:root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+:root[data-vision="on"]:not(#_) .vd-row > .vd-tile.vd-solo { display: flex; flex-direction: column; padding: 22px 24px; border-radius: 34px; color: #fff; }
+:root[data-vision="on"]:not(#_) .vd-atile { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+:root[data-vision="on"]:not(#_) .vd-atile[role="button"]:hover { transform: translateY(-2px); }
+:root[data-vision="on"]:not(#_) .vd-atile[role="button"]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (max-width: 1250px) {
+  :root[data-vision="on"]:not(#_) .vd-row-results, :root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  :root[data-vision="on"]:not(#_) .vd-row-now, :root[data-vision="on"]:not(#_) .vd-row-results, :root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: minmax(0, 1fr); }
+}
