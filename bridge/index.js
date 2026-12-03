@@ -4,6 +4,7 @@
 //  Expose via ngrok for Railway app to call
 // ================================================================
 import './env.js';
+import './logStamp.js';
 import express from 'express';
 import { bridgeKeyGuard } from './auth.js';
 import cors from 'cors';
