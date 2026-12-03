@@ -248,18 +248,33 @@ export function assumedCapture0(s) {
 // where the old ratio read 0.12 on the SPX fly and 1.5 on the SPY one.
 export const ATR_PER_SD = 1.6;
 export const MOVE_COST_BANDS = { low: 0.8, moderate: 1.25, block: 2.0 };
-export function gammaMoveCost(gamma, theta, atr) {
+// ── Measured against the hours exposed (Dec 2026, accepted suggestion "gamma-ruler") ──
+// ATR is a full day's range, overnight gaps included, but a 0DTE opened at 11:35 is
+// only exposed to the hours left before the bell. Cost goes as σ² and σ as √t, so the
+// full-day figure is scaled by hours left ÷ 6.5, capped at 1. On the latest third of
+// the settled short-gamma verdicts this ruler beat the full-day ATR out of sample
+// (horizon −3.32R over 13 against atr −4.89R over 30). `costDay` keeps the full-day
+// figure: it is what the shadow loop records as move_cost, so the learning loop's
+// "atr" and "horizon" rulers stay comparable. The block level itself is unchanged.
+export const FULL_SESSION_HOURS = 6.5;
+export function gammaHorizonScale(hours) {
+  const h = Number(hours);
+  return Number.isFinite(h) && h > 0 ? Math.min(1, h / FULL_SESSION_HOURS) : 1;
+}
+export function gammaMoveCost(gamma, theta, atr, hoursExposed = null) {
   const th = Math.abs(Number(theta) || 0), g = Number(gamma) || 0, a = Number(atr) || 0;
   if (!(th > 0) || !(a > 0) || g === 0) return null;
   const sd = a / ATR_PER_SD;
-  return { cost: 0.5 * Math.abs(g) * sd * sd / th, sd, short: g < 0 };
+  const costDay = 0.5 * Math.abs(g) * sd * sd / th;
+  const scale = gammaHorizonScale(hoursExposed);
+  return { cost: costDay * scale, costDay, scale, hours: scale < 1 ? Number(hoursExposed) : null, sd, short: g < 0 };
 }
 
 // What to do when short gamma costs more than the decay pays (Oct 2026). Honest
 // about what does NOT help: moving strikes or trading smaller scales gamma and
 // theta together, so the ratio stays put.
 export const LONG_GAMMA_STRATS = ['Bull call spread', 'Bear put spread', 'Long Condor - Reversed'];
-export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat }) {
+export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat, hours = null }) {
   const ratio = Math.sqrt(cost);
   // Already a long-gamma structure (a debit vertical that has run to its short strike
   // reads short gamma): "switch to a debit spread" was the advice on a debit spread.
@@ -270,7 +285,9 @@ export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat }) {
     cost, ratio, blocked,
     headline: isLongGamma
       ? `This ${legStrat} reads short gamma here — price is near its short strike, so it is close to its max value`
-      : `A typical day's move costs ${cost.toFixed(1)} days of the decay this ${legStrat || 'trade'} collects`,
+      : hours > 0
+        ? `A typical move over the ${(+hours).toFixed(1)}h left costs ${cost.toFixed(1)} days of the decay this ${legStrat || 'trade'} collects`
+        : `A typical day's move costs ${cost.toFixed(1)} days of the decay this ${legStrat || 'trade'} collects`,
     why: `${underlying || 'Price'} has been moving about ${pts(sd)} pts a day (ATR ${pts(atr)} ÷ ${ATR_PER_SD}), `
       + (more > 0 ? `about ${more}% more than the options are pricing` : 'about what the options are pricing')
       + (isLongGamma
@@ -328,6 +345,9 @@ export function calc0DTE(inputs) {
   const thetaAbs = Math.abs(theta);
   const thetaPaid = theta < 0;
   const hasGreeks = thetaAbs > 0 && Math.abs(delta) > 0;
+  // Hours the position is exposed for, the gamma move cost's window (Dec 2026): the
+  // clock's hours to the bell when the caller passes them, else the ticket's hours.
+  const gammaHours = inputs.hoursToBell > 0 ? inputs.hoursToBell : (hours > 0 ? hours : null);
   const popFrac = pop / 100;
   const hasOvernight = esOvernightHigh > 0 && esOvernightLow > 0 && priorDayClose > 0;
   // Staleness is deliberately NOT folded into hasOvernight. That flag also feeds
@@ -1878,7 +1898,7 @@ export function calc0DTE(inputs) {
   // branch on the SIGN, which is the thing that decides whether gamma is a bill or a
   // hedge. (Sep 2026 — same class as the Aug display fix a few hundred lines down.)
   if (hasGreeks && gamma !== 0 && thetaAbs > 0 && atr > 0) {
-    const gMag = gammaMoveCost(gamma, thetaAbs, atr).cost;   // scale-free (Oct 2026)
+    const gMag = gammaMoveCost(gamma, thetaAbs, atr, gammaHours).cost;   // scale-free (Oct 2026), hours exposed (Dec 2026)
     const B = MOVE_COST_BANDS;
     if (gamma < 0) {
       // Short gamma: a move against the body costs more the further it goes.
@@ -2402,8 +2422,10 @@ export function calc0DTE(inputs) {
     const absDelta = Math.abs(delta);
     const tEdge = absDelta * atr > 0 ? thetaAbs / (absDelta * atr) : 0;
     // Signed move cost (Oct 2026): negative = short gamma. See gammaMoveCost above.
-    const _mc = gammaMoveCost(gamma, thetaAbs, atr);
+    const _mc = gammaMoveCost(gamma, thetaAbs, atr, gammaHours);
     const gRisk = _mc ? (gamma < 0 ? -_mc.cost : _mc.cost) : 0;
+    // The full-day figure, for the shadow loop's move_cost (see gammaMoveCost).
+    const gMagDay = _mc ? _mc.costDay : 0;
     const moveSD = _mc ? _mc.sd : atr / ATR_PER_SD;
     // Every band below reads gRisk as a magnitude, but gamma is SIGNED and a long fly
     // or condor is SHORT gamma at the body — exactly where whipsaw hurts. A negative
@@ -2592,7 +2614,7 @@ export function calc0DTE(inputs) {
       edgePhase = 'neutral';
     }
 
-    greeks = { tEdge, tEdgeFlat, gRisk, gMag, gShort, moveSD, dsMax, dsRaw, dsCapped, beDist, dsATR, tEdgeSignal, tEdgeAction, gRiskSignal, gRiskAction, dsSignal, dsAction, sweetSpot, thetaPaid, thetaAbs,
+    greeks = { tEdge, tEdgeFlat, gRisk, gMag, gMagDay, gHours: _mc ? _mc.hours : null, gShort, moveSD, dsMax, dsRaw, dsCapped, beDist, dsATR, tEdgeSignal, tEdgeAction, gRiskSignal, gRiskAction, dsSignal, dsAction, sweetSpot, thetaPaid, thetaAbs,
       // Directional Edge
       directionalGain, thetaPressure, edgeRatio, edgeThreshold, edgeSignal, edgeAction, edgePhase,
       remainingMove, isCreditStrat, isDebitDir, isBflyCondor
@@ -2664,7 +2686,7 @@ export function calc0DTE(inputs) {
     // The SPX 7370/7415 bull call of 1 Dec was blocked this way. Warning only.
     const blocked = greeks.gMag > MOVE_COST_BANDS.block && !LONG_GAMMA_STRATS.includes(legStrat);
     if (blocked) blockers.push('Gamma risk too high');
-    gammaFix = gammaFixFor({ cost: greeks.gMag, sd: greeks.moveSD, atr, blocked, underlying, legStrat });
+    gammaFix = gammaFixFor({ cost: greeks.gMag, sd: greeks.moveSD, atr, blocked, underlying, legStrat, hours: greeks.gHours });
   }
   if (frictions && frictions.signal === 'prohibitive') {
     warnings.push(`Frictions ${(frictions.pct * 100).toFixed(0)}% of max profit `

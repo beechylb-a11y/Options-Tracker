@@ -1741,7 +1741,9 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
       win: fv(secBag, 'win') || null, risk: fv(secBag, 'risk') || null, pop: fv(secBag, 'pop') || null,
       entryHalfSpread: halfSpread,
       pMaxLoss: r.pMaxLoss != null ? +r.pMaxLoss.toFixed(4) : null,
-      moveCost: r.greeks && Number.isFinite(r.greeks.gMag) && is0 ? +r.greeks.gMag.toFixed(3) : null,
+      // The FULL-DAY figure (Dec 2026): the gate now reads the cost over the hours left,
+      // but the learning loop's rulers scale move_cost themselves, so it stays full-day.
+      moveCost: r.greeks && Number.isFinite(r.greeks.gMagDay ?? r.greeks.gMag) && is0 ? +(r.greeks.gMagDay ?? r.greeks.gMag).toFixed(3) : null,
       inputs: is0
         ? { em: fv(i0, 'em'), sdLeft: r.emRemaining || null, emSource: i0.emSource || null, vix: fv(i0, 'vix'), vix1d: fv(i0, 'vix1d'), atr: fv(i0, 'atr'),
             // The hours the VERDICT was computed with — the engine reads this from the
