@@ -20,6 +20,7 @@ import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from 
 import AutotrackCard from '../components/AutotrackCard';
 import HonestyPanel from '../components/HonestyPanel';
 import { takeAnalyticsSection } from '../utils/analyticsJump';
+import { CONFIG_KEY as DECISIONS_KEY, WAIT_DAYS, WAIT_MORE, keyOf, parseDecisions, decide, placeSuggestions } from '../utils/suggestionDecisions';
 
 export default function Analytics({ authenticated, account, accounts = [] }) {
   const [tracker, setTracker] = useState([]);
@@ -371,21 +372,87 @@ function ShadowVerdicts({ account }) {
 
 // Suggested changes (Oct 2026, step 3): proposals with their evidence, never applied
 // automatically. Thresholds must win on the latest third of verdicts after being
-// chosen on the earlier two-thirds.
-function SuggestionsCard({ sg }) {
+// chosen on the earlier two-thirds. Dec 2026: Accept / Decline / Wait on each — kept in
+// config `suggestionDecisions` (utils/suggestionDecisions.js). Accepted ones are queued
+// for Claude to build; the engine doesn't change by itself.
+const fmtDay = iso => { try { return new Date(iso).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }); } catch (e) { return ''; } };
+export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v) => api.updateConfig(k, v), now }) {
+  const [dec, setDec] = useState(null);
+  const [err, setErr] = useState(null);
+  const [showDone, setShowDone] = useState(false);
+  useEffect(() => {
+    let dead = false;
+    Promise.resolve().then(load).then(c => { if (!dead) setDec(parseDecisions(c && c[DECISIONS_KEY])); })
+      .catch(() => { if (!dead) setDec({}); });
+    return () => { dead = true; };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  const ctx = { now: now || new Date(), settled: sg.settled || 0 };
+  const placed = placeSuggestions(sg.suggestions, dec || {}, ctx);
+  async function set(s, kind) {
+    const prev = dec || {};
+    const next = decide(prev, s, kind, ctx);
+    setDec(next); setErr(null);
+    try { await save(DECISIONS_KEY, JSON.stringify(next)); }
+    catch (e) { setDec(prev); setErr(`Couldn't save: ${e.message}`); }
+  }
+  const btn = (on, tone) => `px-2.5 py-1 rounded-full text-[12px] border ${on ? 'border-transparent text-white' : 'border-bg-border text-text-muted hover:text-text'}`
+    + (on ? (tone === 'accept' ? ' bg-green' : tone === 'decline' ? ' bg-red' : ' bg-accent') : '');
+  const Row = ({ s, d, done }) => (
+    <div className="py-2 flex flex-wrap items-start gap-x-4 gap-y-2" style={{ borderTop: '1px solid var(--c-21262d)' }} data-testid="suggestion" data-id={s.id}>
+      <div style={{ flex: '1 1 420px', minWidth: 0 }}>
+        <span className={s.tone === 'change' ? 'loss font-semibold' : 'win font-semibold'}>{s.tone === 'change' ? 'Change · ' : 'Keep · '}</span>
+        <b>{s.title}</b>
+        <div className="text-xs text-text-muted mt-0.5">{s.evidence}</div>
+        {d && d.decision === 'accepted' && (
+          <div className="text-xs mt-1" style={{ color: 'var(--c-3fb950)' }} data-testid="suggestion-status">
+            Accepted {fmtDay(d.at)} · {s.tone === 'change' ? 'queued for Claude to build, test and deploy — the engine doesn’t change until then' : 'noted: the engine stays as it is'}
+            {d.gone ? ' · no longer proposed by the latest verdicts' : ''}
+          </div>
+        )}
+        {d && d.decision === 'waiting' && <div className="text-xs mt-1 text-text-faint" data-testid="suggestion-status">Waiting · asks again {fmtDay(d.until)} or after {d.untilSettled} settled verdicts (now {ctx.settled})</div>}
+        {d && d.decision === 'declined' && <div className="text-xs mt-1 text-text-faint" data-testid="suggestion-status">Declined {fmtDay(d.at)} · back only if the proposal changes</div>}
+        {d && d.back && <div className="text-xs mt-1" style={{ color: 'var(--c-d29922)' }} data-testid="suggestion-status">Back after your wait from {fmtDay(d.at)}</div>}
+      </div>
+      <div className="flex gap-1.5 flex-none" data-testid="suggestion-actions">
+        {done ? (
+          <button type="button" className={btn(false)} onClick={() => set(s, null)} data-testid="suggestion-undo">Undo</button>
+        ) : (<>
+          <button type="button" className={btn(false, 'accept')} onClick={() => set(s, 'accepted')} data-testid="suggestion-accept">Accept</button>
+          <button type="button" className={btn(false, 'decline')} onClick={() => set(s, 'declined')} data-testid="suggestion-decline">Decline</button>
+          <button type="button" className={btn(false, 'wait')} onClick={() => set(s, 'waiting')} data-testid="suggestion-wait" title={`Ask again in ${WAIT_DAYS} days or after ${WAIT_MORE} more settled verdicts`}>Wait</button>
+        </>)}
+      </div>
+    </div>
+  );
+  const later = placed.waiting.length + placed.declined.length;
+  const queued = placed.accepted.filter(x => x.s.tone === 'change').length;
   return (
     <div data-testid="suggestions" className="mb-4 rounded-lg border border-bg-border p-3" style={{ background: 'var(--c-0d1117)' }}>
       <div className="font-semibold text-sm mb-1">Suggested changes</div>
       <div className="text-text-muted text-xs mb-2">
-        Proposed from settled verdicts and checked out of sample. Nothing changes until you ask for it — tell Claude which one to apply.
+        Proposed from settled verdicts and checked out of sample. <b>Accept</b> queues a change for Claude to build, test and deploy;
+        nothing in the engine changes until then. <b>Decline</b> hides it until the proposal changes. <b>Wait</b> asks again in {WAIT_DAYS} days or after {WAIT_MORE} more settled verdicts.
       </div>
-      {sg.suggestions.length ? sg.suggestions.map(x => (
-        <div key={x.id} className="py-1.5" style={{ borderTop: '1px solid var(--c-21262d)' }}>
-          <span className={x.tone === 'change' ? 'loss font-semibold' : 'win font-semibold'}>{x.tone === 'change' ? 'Change · ' : 'Keep · '}</span>
-          <b>{x.title}</b>
-          <div className="text-xs text-text-muted mt-0.5">{x.evidence}</div>
-        </div>
-      )) : <div className="text-xs text-text-muted">None yet — {sg.settled} verdicts settled.</div>}
+      {err && <div className="text-xs mb-2" style={{ color: 'var(--c-f85149)' }}>{err}</div>}
+      {dec == null ? <div className="text-xs text-text-muted">Loading…</div> : (<>
+        {placed.open.map(x => <Row key={keyOf(x.s)} s={x.s} d={x.d} />)}
+        {!placed.open.length && sg.suggestions.length > 0 && <div className="text-xs text-text-muted py-1.5" style={{ borderTop: '1px solid var(--c-21262d)' }}>Nothing waiting on you.</div>}
+        {!sg.suggestions.length && !placed.accepted.length && <div className="text-xs text-text-muted">None yet — {sg.settled} verdicts settled.</div>}
+        {placed.accepted.length > 0 && (
+          <div className="mt-2" data-testid="suggestions-accepted">
+            <div className="text-xs font-semibold mt-1" style={{ color: 'var(--c-3fb950)' }}>Accepted{queued ? ` · ${queued} change${queued === 1 ? '' : 's'} queued — say “build the accepted suggestions” to Claude` : ''}</div>
+            {placed.accepted.map(x => <Row key={keyOf(x.s)} s={x.s} d={x.d} done />)}
+          </div>
+        )}
+        {later > 0 && (
+          <div className="mt-2">
+            <button type="button" className="text-xs text-text-muted hover:text-text" onClick={() => setShowDone(v => !v)} data-testid="suggestions-later">
+              {showDone ? '▾' : '▸'} Waiting {placed.waiting.length} · Declined {placed.declined.length}
+            </button>
+            {showDone && [...placed.waiting, ...placed.declined].map(x => <Row key={keyOf(x.s)} s={x.s} d={x.d} done />)}
+          </div>
+        )}
+      </>)}
       {sg.waiting.length > 0 && (
         <div className="text-xs text-text-faint mt-2">
           Waiting for {SUGGEST_N} settled: {sg.waiting.map(w => `${w.what} ${w.n}/${SUGGEST_N}`).join(' · ')}
