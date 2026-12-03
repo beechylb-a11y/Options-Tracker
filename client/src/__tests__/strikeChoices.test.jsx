@@ -27,9 +27,10 @@ describe('vertical strike choices', () => {
     ['engine', 'half1d', 'delta'].forEach(id => expect(screen.getByTestId('strike-choice-' + id)).toBeTruthy());
     expect(screen.queryByTestId('strike-choice-vix')).toBeNull();          // old default retired (Nov 2026)
     // 11:30: a full VIX1D EM (50 × 0.70 of the range left = 35) lands on the IVX strikes (36):
-    // one tile, not two (Nov 2026)
+    // one tile, not two (Nov 2026). Bull puts default to the VIX1D EM since Dec 2026
+    // (accepted learn-grid-put), so it leads the merged tile and the IVX one is 'ivx'.
     expect(screen.queryByTestId('strike-choice-em1d')).toBeNull();
-    expect(screen.getByTestId('strike-choice-engine').textContent).toMatch(/IVX EM = VIX1D EM/);
+    expect(screen.getByTestId('strike-choice-engine').textContent).toMatch(/VIX1D EM = IVX EM/);
     expect(screen.getByTestId('strike-choice-engine').dataset.on).toBe('1');
     expect(line().match(/Put/g).length).toBe(2);                  // two legs, not four
     expect(screen.queryByText('EM(1D):')).toBeNull();
@@ -47,9 +48,10 @@ describe('vertical strike choices', () => {
     expect(screen.getByTestId('verdict').textContent).toBe('Waiting on sizing');
   });
 
-  it('credit spread: short at the IVX EM, a fixed $20 width, and a 25% target near the money (Oct 2026)', () => {
+  it('credit spread: bull put short at the VIX1D EM, a fixed $20 width, held to expiry on SPX (Dec 2026)', () => {
     mount();
-    // straddle 21.5 + 20.8 = 42.3 → IVX EM 0.85 × 42.3 = 36 → short 7410 − 36 → 7375 (buffered to 7370)
+    // straddle 21.5 + 20.8 = 42.3 → IVX EM 0.85 × 42.3 = 36; the time-scaled VIX1D EM (35) lands on
+    // the same strike → short 7410 − 36 → 7375 (buffered to 7370)
     const k = screen.getByTestId('strike-choice-engine').textContent.match(/(\d+) \/ (\d+)/).slice(1).map(Number);
     expect(k[0] - k[1]).toBe(20);
     expect(7410 - k[0]).toBeGreaterThanOrEqual(35);
@@ -58,7 +60,8 @@ describe('vertical strike choices', () => {
     const near = screen.getByTestId('strike-choice-half1d').textContent.match(/(\d+) \/ (\d+)/).slice(1).map(Number);
     expect(near[0]).toBeGreaterThan(k[0]);
     expect(near[0] - near[1]).toBe(20);
-    expect(document.body.textContent).toMatch(/IVX EM out — near the expected move: take 25%/);
+    // Accepted learn-grid-put: cash-settled bull puts at the VIX1D EM hold (was: take 25%).
+    expect(document.body.textContent).toMatch(/VIX1D EM, cash-settled: hold to expiry/);
     expect(screen.getByTestId('em-tasty').textContent).toMatch(/VIX ±61 · VIX1D ±50 · IVX ±36/);
   });
 
@@ -101,15 +104,18 @@ describe('credit vertical construction in the engine (Oct 2026)', () => {
     // time-scaled on tastylive's measured 16Δ curve (1 h in: 0.86 of the open) vs the 10:00 entry (0.93)
     expect(r.ivxEM).toBeCloseTo(0.63 * em1d * 0.86 / 0.93, 6);
     expect(r.creditW).toBe(20);
-    const [sh, lo] = K(r);
+    // The IVX EM is the 'ivx' choice for bull puts since Dec 2026 (accepted learn-grid-put).
+    const ivx = calc0DTE({ ...base, vertVariant: 'ivx' });
+    const [sh, lo] = K(ivx);
     expect(sh - lo).toBe(20);
     expect(7410 - sh).toBeGreaterThanOrEqual(25);
     expect(7410 - sh).toBeLessThan(40);
-    expect(r.exitTarget).toMatchObject({ target: 25 });
+    expect(ivx.exitTarget).toMatchObject({ target: 25 });
   });
 
   it('the far choices take a 50% target, and QQQ gets a $2 width', () => {
-    const far = calc0DTE({ ...base, vertVariant: 'em1d' });
+    // Bull puts at the VIX1D EM hold on SPX since Dec 2026, so the far choice is read on a bear call.
+    const far = calc0DTE({ ...base, overrideStrategy: 'Bear call spread', vertVariant: 'em1d' });
     expect(far.exitTarget).toMatchObject({ target: 50 });
     const q = calc0DTE({ ...base, underlying: 'QQQ', price: 708, high: 709, low: 706, vwap5: 708, vwap5_30: 708, vwapRoll30: 708,
       vwapRoll30Prior: 708, cashOpen: 707, priorDayClose: 706, esClose: 7415, atr: 7, em: 5, atr5: 0.7, atr2h: 2.2,
