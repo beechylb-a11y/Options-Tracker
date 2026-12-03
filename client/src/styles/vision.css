@@ -863,3 +863,54 @@
 @media (max-width: 900px) {
   :root[data-vision="on"]:not(#_) .vd-row-now, :root[data-vision="on"]:not(#_) .vd-row-results, :root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Overview, second pass (Dec 2026): layers of importance, no dead space ──
+   Now: four equal cards. Open trades: one row each. Results / Analytics: compact tiles
+   of one height. The sticky top row goes near-solid when stuck: its blur doesn't work
+   inside the glass shell, so the cards read through it. */
+:root[data-vision="on"]:not(#_) .vis-top--compact.is-stuck { background: rgba(72, 68, 64, 0.95); }
+:root[data-vision="on"]:not(#_) .vd-bands { gap: 12px; }
+:root[data-vision="on"]:not(#_) .vd-band { margin: 8px 4px -2px; }
+:root[data-vision="on"]:not(#_) .vd-row { gap: 14px; }
+:root[data-vision="on"]:not(#_) .vd-compact { display: flex; flex-direction: column; padding: 16px 18px !important; border-radius: 26px !important; min-width: 0; }
+:root[data-vision="on"]:not(#_) .vd-big { font-size: clamp(30px, 2.6vw, 42px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.05; }
+:root[data-vision="on"]:not(#_) .vd-compact .vd-seg { padding: 3px; }
+:root[data-vision="on"]:not(#_) .vd-compact .vd-seg > button { padding: 4px 10px; font-size: 12.5px; }
+:root[data-vision="on"]:not(#_) .vd-pnl-line { margin: 6px -18px 0; flex: 1; min-height: 44px; display: flex; align-items: flex-end; }
+:root[data-vision="on"]:not(#_) .vd-pnl-line > svg { height: 56px; }
+:root[data-vision="on"]:not(#_) .vd-steps-mini { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: rgba(255, 255, 255, 0.72); margin-top: 4px; min-height: 16px; }
+:root[data-vision="on"]:not(#_) .vd-row-now { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.15fr) minmax(0, 1.2fr) minmax(0, 0.95fr); align-items: stretch; }
+:root[data-vision="on"]:not(#_) .vd-row-now > * { min-height: 196px; }
+:root[data-vision="on"]:not(#_) .vd-row-results { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 0.9fr); }
+:root[data-vision="on"]:not(#_) .vd-row-results > * { min-height: 196px; }
+:root[data-vision="on"]:not(#_) .vd-row > .vd-tile.vd-solo.vd-compact { padding: 16px 18px; border-radius: 26px; }
+:root[data-vision="on"]:not(#_) .vd-row-analytics > * { min-height: 150px; }
+/* Open trades: one row per trade */
+:root[data-vision="on"]:not(#_) .vd-open-list { padding: 6px 18px !important; border-radius: 26px !important; }
+:root[data-vision="on"]:not(#_) .vd-prow {
+  display: grid; align-items: center; gap: 16px; padding: 10px 0;
+  grid-template-columns: minmax(190px, 1.1fr) minmax(112px, 0.45fr) minmax(90px, 0.45fr) minmax(140px, 1fr) minmax(150px, 1.3fr) 70px;
+}
+:root[data-vision="on"]:not(#_) .vd-prow + .vd-prow { border-top: 1px solid rgba(255, 255, 255, 0.1); }
+:root[data-vision="on"]:not(#_) .vd-prow-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+:root[data-vision="on"]:not(#_) .vd-prow-pnl { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; white-space: nowrap; }
+:root[data-vision="on"]:not(#_) .vd-prow-wave { height: 34px !important; }
+:root[data-vision="on"]:not(#_) .vd-prow-status { padding: 3px 10px; border-radius: 999px; color: #24221f; font-size: 12px; font-weight: 600; white-space: nowrap; justify-self: end; }
+:root[data-vision="on"]:not(#_) .vd-open-list > [data-testid="vd-position-none"] { padding: 12px 0; }
+@media (max-width: 1250px) {
+  :root[data-vision="on"]:not(#_) .vd-row-now, :root[data-vision="on"]:not(#_) .vd-row-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :root[data-vision="on"]:not(#_) .vd-row-now > *, :root[data-vision="on"]:not(#_) .vd-row-results > * { min-height: 176px; }
+}
+@media (max-width: 1100px) {
+  :root[data-vision="on"]:not(#_) .vd-prow { grid-template-columns: minmax(160px, 1.3fr) 112px minmax(84px, 0.6fr) minmax(120px, 1fr) 64px; }
+  :root[data-vision="on"]:not(#_) .vd-prow-wave { display: none !important; }
+}
+@media (max-width: 720px) {
+  :root[data-vision="on"]:not(#_) .vd-row-now, :root[data-vision="on"]:not(#_) .vd-row-results { grid-template-columns: minmax(0, 1fr); }
+  :root[data-vision="on"]:not(#_) .vd-prow { grid-template-columns: minmax(0, 1fr) 104px auto; }
+  :root[data-vision="on"]:not(#_) .vd-prow-meter, :root[data-vision="on"]:not(#_) .vd-prow-status { display: none; }
+}
+:root[data-vision="on"]:not(#_) .vd-prow-clock { display: flex; align-items: center; gap: 8px; min-width: 0; }
+:root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { :root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { :root[data-vision="on"]:not(#_) .vd-row-analytics { grid-template-columns: minmax(0, 1fr); } }

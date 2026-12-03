@@ -48,7 +48,7 @@ export default function BattingDial({ rings = [], overall, size = 220, label = '
       <path d={arc(cx, cy, cR, 0, SWEEP)} stroke={track} strokeWidth={cW} fill="none" strokeLinecap="round" />
       {ov != null && ov > LO && <path d={arc(cx, cy, cR, 0, scale(ov))} stroke={col} strokeWidth={cW} fill="none" strokeLinecap="round" />}
       {needle}
-      <text x={cx} y={cy + size * 0.06} textAnchor="middle" fontSize={size * 0.2} fontWeight="600" fill={col} style={{ fontVariantNumeric: 'tabular-nums' }}
+      <text x={cx} y={cy + size * 0.055} textAnchor="middle" fontSize={size * 0.15} fontWeight="600" fill={col} style={{ fontVariantNumeric: 'tabular-nums' }}
         data-testid="batting-dial-number">{ov != null ? Math.round(ov) + '%' : '—'}</text>
       <text x={cx} y={cy + size * 0.17} textAnchor="middle" fontSize={Math.max(9, size * 0.055)} fill="rgba(255,255,255,0.8)">
         {overall && overall.total ? `${overall.total} closed` : 'no closed trades'}</text>
