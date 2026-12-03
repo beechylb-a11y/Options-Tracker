@@ -405,7 +405,9 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
         <div className="text-xs text-text-muted mt-0.5">{s.evidence}</div>
         {d && d.decision === 'accepted' && (
           <div className="text-xs mt-1" style={{ color: 'var(--c-3fb950)' }} data-testid="suggestion-status">
-            Accepted {fmtDay(d.at)} · {s.tone === 'change' ? 'queued for Claude to build, test and deploy — the engine doesn’t change until then' : 'noted: the engine stays as it is'}
+            {d.built
+              ? <>Built {fmtDay(d.builtAt || d.at)}{d.builtIn ? ` (${d.builtIn})` : ''} · live in the engine</>
+              : <>Accepted {fmtDay(d.at)} · {s.tone === 'change' ? 'queued for Claude to build, test and deploy — the engine doesn’t change until then' : 'noted: the engine stays as it is'}</>}
             {d.gone ? ' · no longer proposed by the latest verdicts' : ''}
           </div>
         )}
@@ -414,7 +416,7 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
         {d && d.back && <div className="text-xs mt-1" style={{ color: 'var(--c-d29922)' }} data-testid="suggestion-status">Back after your wait from {fmtDay(d.at)}</div>}
       </div>
       <div className="flex gap-1.5 flex-none" data-testid="suggestion-actions">
-        {done ? (
+        {done ? (d && d.built ? null :
           <button type="button" className={btn(false)} onClick={() => set(s, null)} data-testid="suggestion-undo">Undo</button>
         ) : (<>
           <button type="button" className={btn(false, 'accept')} onClick={() => set(s, 'accepted')} data-testid="suggestion-accept">Accept</button>
@@ -425,7 +427,7 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
     </div>
   );
   const later = placed.waiting.length + placed.declined.length;
-  const queued = placed.accepted.filter(x => x.s.tone === 'change').length;
+  const queued = placed.accepted.filter(x => x.s.tone === 'change' && !(x.d && x.d.built)).length;
   return (
     <div data-testid="suggestions" className="mb-4 rounded-lg border border-bg-border p-3" style={{ background: 'var(--c-0d1117)' }}>
       <div className="font-semibold text-sm mb-1">Suggested changes</div>

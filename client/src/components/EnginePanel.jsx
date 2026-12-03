@@ -1694,9 +1694,12 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
     // A setup can score well and still lose money at the price on the ticket. EV
     // after commission is the last word on whether to enter at this fill.
     : !(r.ev > 0) ? { word: 'Pass at this price', tone: 'pass' }
-    // Minimum edge score (Dec 2026, accepted suggestion "edge"): under 75 is a pass.
-    // That retires "Take the trade" at 55–74 and "Take it smaller, or pass" at 35–54.
-    : edgePassVerdict(compositeScore) || { word: 'Take the trade', tone: 'grade' };
+    // Minimum score (Dec 2026, accepted suggestion "edge"): a SETUP score under 75 is a
+    // pass. Measured on the setup score, before pricing — the scale the evidence was on
+    // (scans and unpriced tickets); the priced composite rarely reaches 75 (1 in 132
+    // settled), so a floor on it passed nearly every priced ticket. The price is judged
+    // by EV after commission just above. Retires "Take it smaller, or pass".
+    : edgePassVerdict(r.setupScore) || { word: 'Take the trade', tone: 'grade' };
   const vTone = verdict.tone === 'pass'
     ? { color: 'var(--c-e3833c)', bg: 'linear-gradient(180deg,var(--c-24160c) 0%,var(--c-170f0a) 100%)', border: 'var(--c-9a4f1c)' }
     : verdict.tone === 'bad'
@@ -1768,6 +1771,10 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
     };
     // Confidence (Dec 2026): the score the ticket showed, so Calibration can group every
     // verdict by it (scan verdicts get theirs from engine/scanConfidence.js).
+    // The setup score (before pricing) beside the composite in edge_score, so the edge
+    // floor's suggestion tests tickets on the same scale as scans (Dec 2026).
+    v.inputs.setupScore = Number.isFinite(Number(r.setupScore)) ? Number(r.setupScore) : null;
+    v.inputs.scoreKind = r.missingSize ? 'setupScore' : 'composite';
     v.inputs.confidence = r.tradeConfidence != null ? { score: r.tradeConfidence, tier: r.confidenceTier || null, basis: 'ticket' } : null;
     v.sig = shadowSig({ sessionDate: v.sessionDate, engine: v.engine, underlying: v.underlying, strategy, legs, expiry, account: v.account });
     return v;
