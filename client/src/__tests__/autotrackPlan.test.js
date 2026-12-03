@@ -8,6 +8,7 @@ import path from 'node:path';
 import { parseSlots, etNow, dueSlots, scanNames, pickAccount, is45Mark, rowsToMark, contractsOf, chunk, tapeBand, tapeSymbol, tapeLines,
   DEFAULT_SLOTS, SLOT_GRACE_MIN } from '../../../bridge/autotrack/plan.js';
 import { appendTape } from '../../../bridge/autotrack/tape.js';
+import { withDeadline } from '../../../bridge/autotrack/plan.js';
 import { normaliseContracts, inBatches, quoteOut } from '../../../bridge/quoteBatch.js';
 import { loadDay, combo } from '../../../tools/theta/quotes.mjs';
 import { resolve as resolveHook } from '../../../bridge/autotrack/resolve.mjs';
@@ -111,5 +112,15 @@ describe('resolve hook', () => {
     expect(await resolveHook('../engine/calc0dte', {}, next)).toEqual({ url: '../engine/calc0dte.js' });
     await expect(resolveHook('pg', {}, next)).rejects.toThrow('not found');
     expect(calls).toEqual(['../engine/calc0dte', '../engine/calc0dte.js', 'pg']);
+  });
+});
+
+describe('withDeadline (Dec 2026)', () => {
+  it('gives up on a marking pass that never comes back, and passes a quick one through', async () => {
+    expect(await withDeadline(new Promise(() => {}), 20)).toEqual({ ok: false, timedOut: true });
+    expect(await withDeadline(Promise.resolve(7), 1000)).toEqual({ ok: true, value: 7 });
+    const r = await withDeadline(Promise.reject(new Error('x')), 1000);
+    expect(r.ok).toBe(false);
+    expect(r.error.message).toBe('x');
   });
 });

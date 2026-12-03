@@ -28,7 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { DEFAULT_SLOTS, parseSlots, etNow, dueSlots, scanNames, pickAccount, rowsToMark, contractsOf, chunk, tapeBand,
-  OPEN_MIN, BELL_MIN, TAPE_EVERY_MIN } from './autotrack/plan.js';
+  OPEN_MIN, BELL_MIN, TAPE_EVERY_MIN, withDeadline, TICK_DEADLINE_MS } from './autotrack/plan.js';
 import { createStore } from './autotrack/store.js';
 import { appendTape } from './autotrack/tape.js';
 
@@ -68,7 +68,10 @@ async function bridge(p, { method = 'GET', body, ms = 60000 } = {}) {
 }
 
 if (!process.env.DATABASE_URL) { console.error('[autotrack] DATABASE_URL not set (bridge/.env) — the same value the TWS capture uses'); process.exit(1); }
+// Timeouts on every connect and query (Dec 2026): with none, a connection that dies under
+// a query (Mac asleep, Wi-Fi change) waits for ever and holds up whatever awaits it.
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 3,
+  connectionTimeoutMillis: 15000, query_timeout: 30000, statement_timeout: 30000, keepAlive: true, idleTimeoutMillis: 30000,
   ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL) ? false : { rejectUnauthorized: false } });
 const store = createStore(db);
 
@@ -235,7 +238,15 @@ async function minute() {
       busyScan = true;
       (async () => { while (queue.length) { const d = queue.shift(); await runScan(d.mode, d.slot); } })().finally(() => { busyScan = false; });
     }
-    if (!busyTick) { busyTick = true; tick(now).finally(() => { busyTick = false; }); }
+    if (!busyTick) {
+      busyTick = true;
+      withDeadline(tick(now), TICK_DEADLINE_MS).then(r => {
+        if (r.timedOut) {
+          log(`tick ${et.hhmm} still running after ${TICK_DEADLINE_MS / 60000} min — given up on; the next minute marks again`);
+          store.logRun({ kind: 'tick', slot: et.hhmm, error: `stalled > ${TICK_DEADLINE_MS / 60000} min` }).catch(() => {});
+        }
+      }).finally(() => { busyTick = false; });
+    }
   } else if (et.min >= BELL_MIN && et.min < BELL_MIN + 30 && !state.eod) {
     state.eod = true; saveState(state);
     await endOfDay(now).catch(e => log('end of day FAILED:', e.message));
