@@ -15,7 +15,7 @@ import { suggestions as suggestFrom, SUGGEST_N } from '../engine/suggest';
 import { gridTable, exitTable, REGIMES, EXIT_LABEL, EXITS } from '../engine/learn';
 import { settleShadows } from '../utils/shadowSettle';
 import { fillQualitySummary } from '../engine/fills';
-import { storyTrades, normStrategy } from '../utils/tradeStory';
+import { storyTrades, normStrategy, verdictTrades, verdictConf } from '../utils/tradeStory';
 import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from '../components/StoryViews';
 import AutotrackCard from '../components/AutotrackCard';
 import HonestyPanel from '../components/HonestyPanel';
@@ -126,7 +126,7 @@ export default function Analytics({ authenticated, account, accounts = [] }) {
         </div>
       </div>
 
-      {section === 'edge' && <EdgeView trades={storyTrades(tradeLog, account, accounts)} />}
+      {section === 'edge' && <EdgeView trades={storyTrades(tradeLog, account, accounts)} account={account} />}
       {section === 'strategy' && <StrategyBreakdown closed={closed} accounts={accounts} />}
       {section === 'time' && <TimePatterns closed={closed} />}
       {section === 'regime' && <RegimePerformance closed={closed} decisions={decisions} />}
@@ -143,7 +143,7 @@ export default function Analytics({ authenticated, account, accounts = [] }) {
 //  EDGE (Nov 2026) — one question per card, the answer as a picture, from the trade
 //  log (engine tickets, every tranche summed). The tables are in the other sections.
 // ═══════════════════════════════════════════
-function EdgeView({ trades }) {
+function EdgeView({ trades, account }) {
   if (!trades.length) return <div className="card py-8 text-center text-text-faint text-sm">No closed engine tickets yet</div>;
   return (
     <div className="space-y-4" data-testid="analytics-edge">
@@ -152,10 +152,7 @@ function EdgeView({ trades }) {
           sub="Left: what a typical trade loses, spread over every trade. Right: what it wins. The number is expectancy per trade.">
           <EdgeBars trades={trades} />
         </StoryCard>
-        <StoryCard eyebrow="Is the engine calibrated?" title="Win rate and R by confidence band"
-          sub="Bar height is the win rate. If the score works, the R numbers climb left to right.">
-          <CalibrationBars trades={trades} />
-        </StoryCard>
+        <ConfidenceBandsCard trades={trades} account={account} />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <StoryCard eyebrow="What a trade looks like" title="Results in R" sub="Every closed ticket by its result as a multiple of the risk it carried.">
@@ -167,6 +164,54 @@ function EdgeView({ trades }) {
       </div>
       <p className="text-[12.5px] text-text-faint">{trades.length} closed engine tickets from the trade log.</p>
     </div>
+  );
+}
+
+// Confidence bands on two samples (Dec 2026). Your trades: the closed tickets you logged.
+// All verdicts: every autotrack verdict — scans taken or not, and tickets — scored on real
+// TWS marks with the exit rules applied, so the score is tested on hundreds of outcomes,
+// not the few you traded. Defaults to verdicts once 40 are scored.
+export function ConfidenceBandsCard({ trades, account, fetchShadow = a => api.getShadow(a) }) {
+  const [src, setSrc] = useState(null);
+  const [rows, setRows] = useState(null);
+  const [fill, setFill] = useState('real');
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    let dead = false;
+    setRows(null);
+    Promise.resolve().then(() => fetchShadow(account))
+      .then(d => { if (!dead) setRows(Array.isArray(d) ? d : []); })
+      .catch(e => { if (!dead) { setRows([]); setErr(e.message); } });
+    return () => { dead = true; };
+  }, [account]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const verdicts = useMemo(() => verdictTrades(rows || [], fill), [rows, fill]);
+  const recorded = useMemo(() => (rows || []).filter(r => verdictConf(r) != null).length, [rows]);
+  const source = src || (verdicts.length >= 40 ? 'verdicts' : 'trades');
+  const isV = source === 'verdicts';
+  const pill = on => `px-2.5 py-1 rounded-full text-[12px] ${on ? 'bg-accent text-white' : 'text-text-muted hover:text-text'}`;
+  return (
+    <StoryCard eyebrow="Is the engine calibrated?" title="Win rate and R by confidence band"
+      sub={isV
+        ? `Every autotrack verdict with a confidence score, taken or not, on real TWS marks with the exit rules applied (${fill === 'real' ? 'filled at the touch' : 'filled at mid'}). If the score works, the R numbers climb left to right.`
+        : 'Your closed tickets. Bar height is the win rate. If the score works, the R numbers climb left to right.'}>
+      <div className="flex flex-wrap items-center gap-2 mb-3" data-testid="conf-src">
+        <div className="flex gap-1 rounded-full p-0.5" style={{ background: 'var(--c-21262d)' }}>
+          <button type="button" className={pill(!isV)} onClick={() => setSrc('trades')} data-testid="conf-src-trades">Your trades · {trades.filter(t => t.conf != null && t.r != null).length}</button>
+          <button type="button" className={pill(isV)} onClick={() => setSrc('verdicts')} data-testid="conf-src-verdicts">All verdicts · {rows ? verdicts.length : '…'}</button>
+        </div>
+        {isV && (
+          <div className="flex gap-1 rounded-full p-0.5" style={{ background: 'var(--c-21262d)' }}>
+            <button type="button" className={pill(fill === 'real')} onClick={() => setFill('real')}>At the touch</button>
+            <button type="button" className={pill(fill === 'real-mid')} onClick={() => setFill('real-mid')}>At mid</button>
+          </div>
+        )}
+      </div>
+      {isV
+        ? <CalibrationBars trades={verdicts} noun="verdicts"
+            empty={err ? `Couldn't load verdicts: ${err}` : !rows ? 'Loading verdicts…'
+              : `${recorded} verdict${recorded === 1 ? '' : 's'} recorded with a confidence score so far, ${verdicts.length} with a finished real-mark track. Scores are recorded from 4 Dec 2026; the timed scans add about 70 a day.`} />
+        : <CalibrationBars trades={trades} />}
+    </StoryCard>
   );
 }
 

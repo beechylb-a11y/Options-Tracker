@@ -4,7 +4,7 @@
 // the same trades, the same P&L and the same R. Pure functions; the pages draw.
 
 import { isAggExcluded } from './stats.js';
-import { wilson, meanCI, MIN_N, SOLID_N } from '../engine/calibration.js';
+import { wilson, meanCI, MIN_N, SOLID_N, outcomeOf } from '../engine/calibration.js';
 
 const num = v => { const x = parseFloat(String(v ?? '').replace(/[$,]/g, '')); return Number.isFinite(x) ? x : null; };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -110,6 +110,31 @@ export function maxDrawdown(series) {
  * 'early' under SOLID_N, else 'solid' — the same bars as Analytics › Calibration.
  */
 export const CONF_BANDS = [[0, 25, '0–24'], [25, 40, '25–39'], [40, 50, '40–49'], [50, 101, '50+']];
+
+/** The confidence a shadow verdict was recorded with (Dec 2026): scans score it at the entry, tickets save theirs. */
+export const verdictConf = r => {
+  const c = r && r.inputs && r.inputs.confidence;
+  const v = c && Number(c.score);
+  return Number.isFinite(v) ? v : null;
+};
+
+/**
+ * Autotrack verdicts → the same shape the confidence bands read ({ conf, r }), scored on
+ * real TWS marks: the exit rules run on the quotes, filled at the touch ('real') or at
+ * mid ('real-mid'), R on the risk at the price the track opened at. Only verdicts with a
+ * confidence score and a finished real track count.
+ */
+export function verdictTrades(rows, fill = 'real') {
+  const out = [];
+  for (const row of rows || []) {
+    const conf = verdictConf(row);
+    if (conf == null) continue;
+    const o = outcomeOf(row, fill);
+    if (!o || o.R == null || !Number.isFinite(o.R)) continue;
+    out.push({ conf, r: Math.round(o.R * 1000) / 1000, pnl: o.pnl, engine: row.engine, strategy: row.strategy, und: row.underlying, source: row.inputs && row.inputs.scan ? row.inputs.scan.source : 'ticket' });
+  }
+  return out;
+}
 export function calibration(trades, bands = CONF_BANDS) {
   return bands.map(([lo, hi, label]) => {
     const s = (trades || []).filter(t => t.conf != null && t.r != null && t.conf >= lo && t.conf < hi);
@@ -129,14 +154,14 @@ export function calibration(trades, bands = CONF_BANDS) {
  * and every readable band has SOLID_N trades; short of that the score is context.
  * → { kind: 'few'|'overlap'|'climbs'|'early'|'reweight', text }
  */
-export function calibrationRead(b) {
+export function calibrationRead(b, noun = 'trades') {
   const had = (b || []).filter(x => x.n);
   const scored = had.reduce((a, x) => a + x.n, 0);
   const ok = had.filter(x => x.n >= MIN_N && x.rCI && x.rCI.lo != null);
   const left = had.length - ok.length;
-  const leftTxt = left ? ` (${left} band${left > 1 ? 's' : ''} under ${MIN_N} trades not counted)` : '';
+  const leftTxt = left ? ` (${left} band${left > 1 ? 's' : ''} under ${MIN_N} ${noun} not counted)` : '';
   if (ok.length < 2) {
-    return { kind: 'few', text: `Too few trades to judge the score: ${ok.length} of ${had.length} bands ${ok.length === 1 ? 'has' : 'have'} ${MIN_N} or more (${scored} scored trades). Read it as context, not a grade, and keep logging.` };
+    return { kind: 'few', text: `Too few ${noun} to judge the score: ${ok.length} of ${had.length} bands ${ok.length === 1 ? 'has' : 'have'} ${MIN_N} or more (${scored} scored ${noun}). Read it as context, not a grade, and keep logging.` };
   }
   const climbs = ok.every((x, i, a) => i === 0 || x.avgR >= a[i - 1].avgR - 0.02);
   const byR = [...ok].sort((p, q) => q.avgR - p.avgR);
@@ -149,12 +174,12 @@ export function calibrationRead(b) {
       : { kind: 'overlap', text: `No band is clearly better: the 95% ranges of average R overlap${leftTxt}. Read the score as context, not a grade, and keep logging before re-weighting it.` };
   }
   if (climbs) {
-    return { kind: 'climbs', text: `Average R climbs with the score and the ${best.label} band is clear of the ${worst.label} band: the engine is ranking trades the right way.${early ? ` Early: some bands have under ${SOLID_N} trades.` : ''}` };
+    return { kind: 'climbs', text: `Average R climbs with the score and the ${best.label} band is clear of the ${worst.label} band: the engine is ranking trades the right way.${early ? ` Early: some bands have under ${SOLID_N} ${noun}.` : ''}` };
   }
   if (early) {
-    return { kind: 'early', text: `The ${best.label} band is clear of the ${worst.label} band, but it's early (bands under ${SOLID_N} trades). Keep logging before re-weighting the score.` };
+    return { kind: 'early', text: `The ${best.label} band is clear of the ${worst.label} band, but it's early (bands under ${SOLID_N} ${noun}). Keep logging before re-weighting the score.` };
   }
-  return { kind: 'reweight', text: `They don't climb: the ${best.label} band is clear of the ${worst.label} band on ${SOLID_N}+ trades each. Re-weight the score on its own results.` };
+  return { kind: 'reweight', text: `They don't climb: the ${best.label} band is clear of the ${worst.label} band on ${SOLID_N}+ ${noun} each. Re-weight the score on its own results.` };
 }
 
 /**

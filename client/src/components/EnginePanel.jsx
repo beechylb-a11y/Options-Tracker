@@ -1758,6 +1758,9 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
       // Engine version stamps (Nov 2026): the build and the engine rules behind this verdict.
       engineCommit: ENGINE_COMMIT, rulesHash: RULES_HASH,
     };
+    // Confidence (Dec 2026): the score the ticket showed, so Calibration can group every
+    // verdict by it (scan verdicts get theirs from engine/scanConfidence.js).
+    v.inputs.confidence = r.tradeConfidence != null ? { score: r.tradeConfidence, tier: r.confidenceTier || null, basis: 'ticket' } : null;
     v.sig = shadowSig({ sessionDate: v.sessionDate, engine: v.engine, underlying: v.underlying, strategy, legs, expiry, account: v.account });
     return v;
   }

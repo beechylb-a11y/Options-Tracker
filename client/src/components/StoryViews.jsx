@@ -342,11 +342,11 @@ export function EdgeBars({ trades }) {
 }
 
 // ── Analytics · Idea 2: is the engine calibrated? ──
-export function CalibrationBars({ trades }) {
+export function CalibrationBars({ trades, noun = 'trades', empty = 'Not enough scored tickets yet.' }) {
   const b = useMemo(() => calibration(trades), [trades]);
   const scored = b.reduce((a, x) => a + x.n, 0);
-  if (scored < 4) return <Empty>Not enough scored tickets yet.</Empty>;
-  const read = calibrationRead(b);
+  if (scored < 4) return <Empty>{empty}</Empty>;
+  const read = calibrationRead(b, noun);
   const rng = ci => (ci && ci.lo != null ? `${rTxt(ci.lo).replace('R', '')} to ${rTxt(ci.hi)}` : 'no range yet');
   return (
     <div data-testid="calibration">
@@ -355,7 +355,7 @@ export function CalibrationBars({ trades }) {
           const few = x.read === 'few';
           return (
             <div key={x.label} className="flex-1 flex flex-col items-center gap-2" data-testid={`cal-band-${x.label}`}
-              title={x.n ? `${x.n} trades · won ${Math.round(x.win * 100)}% (95% range ${Math.round(x.winCI.lo * 100)}–${Math.round(x.winCI.hi * 100)}%) · average ${rTxt(x.avgR)} (95% range ${rng(x.rCI)})` : 'No trades in this band'}>
+              title={x.n ? `${x.n} ${noun} · won ${Math.round(x.win * 100)}% (95% range ${Math.round(x.winCI.lo * 100)}–${Math.round(x.winCI.hi * 100)}%) · average ${rTxt(x.avgR)} (95% range ${rng(x.rCI)})` : `No ${noun} in this band`}>
               <div className="flex flex-col items-center leading-tight">
                 <div className="num font-semibold text-[15px]" style={few ? { color: C.faint } : undefined}>{x.n ? rTxt(x.avgR) : '—'}</div>
                 <div className="num text-[11.5px] text-text-faint" data-testid="cal-r-range">{x.n ? rng(x.rCI) : '\u00a0'}</div>
@@ -374,7 +374,7 @@ export function CalibrationBars({ trades }) {
           );
         })}
       </div>
-      <div className="mt-3 text-[12px] text-text-faint">White lines: the 95% range of the win rate. Under each R: its 95% range. Under {MIN_N} trades a band is too few to read; under {SOLID_N}, early.</div>
+      <div className="mt-3 text-[12px] text-text-faint">White lines: the 95% range of the win rate. Under each R: its 95% range. Under {MIN_N} {noun} a band is too few to read; under {SOLID_N}, early.</div>
       <Insight><span data-testid="cal-read" data-kind={read.kind}>{read.text}</span></Insight>
     </div>
   );

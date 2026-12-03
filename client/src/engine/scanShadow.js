@@ -11,6 +11,7 @@
 
 import { shadowLegs, shadowSig, fairNet0, fairNet45 } from './shadow.js';
 import { defaultHalfSpread } from './managed.js';
+import { scanConfidence } from './scanConfidence.js';
 
 export const SCAN_SOURCE = { auto: 'scan-auto', app: 'scan-app' };
 
@@ -170,6 +171,13 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
         exitTarget: result.exitTarget ? (result.exitTarget.hold ? 'hold' : result.exitTarget.target) : null, scan }
     : { iv, ivr: num(data.ivr), hv: num(data.hv), vix: num(data.vix), dte: days, outlook: data.outlook || (data._trend && data._trend.outlook) || null,
         regime: result.regime || null, sessionBasis: 'scan', scan };
+  // Confidence (Dec 2026): the engine re-run sized at this entry, so every verdict —
+  // not only the logged trades — can be grouped by the score. Never blocks recording.
+  let confidence = null;
+  try {
+    confidence = scanConfidence({ mode, item, legs, net: entryNet, strategy, dte: days, quoted: !!q });
+  } catch (e) { confidence = null; }
+  inputs.confidence = confidence;
   const v = {
     account: account || '', engine: is0 ? '0DTE' : '45DTE', sessionDate: session.dateISO,
     underlying: item.underlying, strategy, legs, expiry, spot: price,

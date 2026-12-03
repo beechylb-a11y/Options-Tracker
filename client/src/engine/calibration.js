@@ -98,6 +98,11 @@ export const DIMENSIONS = {
   source: { label: 'Source', order: ['Timed scan', 'App scan', 'Ticket'],
     keys: r => [({ 'scan-auto': 'Timed scan', 'scan-app': 'App scan' })[sourceOf(r)] || 'Ticket'] },
   slot: { label: 'Scan time (ET)', keys: r => { const s = r.inputs && r.inputs.scan; return s && s.slot ? [s.slot] : []; } },
+  // Confidence (Dec 2026): the engine's 0–100 trade confidence, on the same bands as
+  // Analytics › Edge. Scans score it at their entry (engine/scanConfidence.js); tickets save theirs.
+  confidence: { label: 'Confidence', order: ['0–24', '25–39', '40–49', '50+'],
+    keys: r => { const c = r.inputs && r.inputs.confidence; const v = c ? Number(c.score) : NaN;
+      return [band(v, [25, 40, 50], ['0–24', '25–39', '40–49', '50+'])].filter(Boolean); } },
 };
 
 /** 'scan-auto' | 'scan-app' | 'ticket' */
