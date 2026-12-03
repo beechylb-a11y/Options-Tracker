@@ -97,3 +97,16 @@ describe('Suggested changes panel', () => {
     expect(screen.getAllByTestId('suggestion')).toHaveLength(3);
   });
 });
+
+describe('built suggestions', () => {
+  it('say Built with the date and pull request, with no Undo, and are not counted as queued', async () => {
+    const k = keyOf(S[1]);
+    render(<SuggestionsCard sg={SG} now={NOW} save={async () => {}}
+      load={async () => ({ [CONFIG_KEY]: JSON.stringify({ [k]: { decision: 'accepted', id: 'edge', title: S[1].title, tone: 'change', at: NOW.toISOString(), built: true, builtAt: '2026-12-03T23:32:00Z', builtIn: 'PR #27 641492c' } }) })} />);
+    await waitFor(() => screen.getByTestId('suggestions-accepted'));
+    const q = screen.getByTestId('suggestions-accepted');
+    expect(q.textContent).toMatch(/Built 4 Dec \(PR #27 641492c\) · live in the engine/);
+    expect(q.textContent).not.toMatch(/queued/);
+    expect(within(q).queryByTestId('suggestion-undo')).toBeNull();
+  });
+});

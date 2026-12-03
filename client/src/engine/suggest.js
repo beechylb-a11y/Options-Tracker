@@ -15,6 +15,15 @@ import { MOVE_COST_BANDS } from './calc0dte.js';
 import { STRATEGY_CASH_TYPE } from './data.js';
 import { learnSuggestions } from './learn.js';
 
+/** A verdict's setup score (before pricing), or NaN when only a priced composite is on the row. */
+export function setupScoreOf(row) {
+  const inp = (row && row.inputs) || {};
+  if (inp.setupScore != null && inp.setupScore !== '') return Number(inp.setupScore);
+  if (inp.scan) return Number(row.edge_score);                       // scans record the setup score
+  if (row && (row.win == null || row.risk == null) && row.edge_score != null) return Number(row.edge_score); // unpriced ticket
+  return NaN;
+}
+
 export const SUGGEST_N = 30;
 const MIN_SIDE = 10;               // allowed trades needed in each half to judge a threshold
 
@@ -132,15 +141,19 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
       evidence: `No other ruler beat it out of sample — ${rulerRuns.map(line).join('; ')}.` });
   } else waiting.push({ what: 'Which ruler the gamma block uses', n: shortG.length });
 
-  // 3. Minimum edge score.
-  const scored = settled.filter(o => Number.isFinite(Number(o.row.edge_score)));
+  // 3. Minimum setup score (before pricing). Dec 2026: edge_score is a scan's setup
+  // score but a priced ticket's composite (40% setup + 60% sizing), two scales — the
+  // first floor (75) was found on the setup scores and then applied to composites,
+  // which rarely reach 75. Test on the setup score only: scans, unpriced tickets, and
+  // priced tickets that record inputs.setupScore. The engine's floor reads it too.
+  const scored = settled.filter(o => Number.isFinite(setupScoreOf(o.row)));
   if (scored.length >= SUGGEST_N) {
     const t = thresholdTest(scored, { candidates: [0, 40, 50, 55, 60, 65, 70, 75, 80], current: 0,
-      allow: (r, th) => Number(r.edge_score) >= th });
+      allow: (r, th) => setupScoreOf(r) >= th });
     if (t && t.best > 0 && t.test.best.R > t.test.current.R) out.push({ id: 'edge', tone: 'change',
-      title: `Pass on tickets with an edge score under ${t.best}`,
-      evidence: `On the latest third, tickets at ${t.best}+ made ${fmtR(t.test.best.R)} total (${t.test.best.n}) against ${fmtR(t.test.current.R)} for all of them (${t.test.current.n}).` });
-  } else waiting.push({ what: 'Minimum edge score', n: scored.length });
+      title: `Pass on setups scoring under ${t.best} (setup score, before pricing)`,
+      evidence: `On the latest third, setups at ${t.best}+ made ${fmtR(t.test.best.R)} total (${t.test.best.n}) against ${fmtR(t.test.current.R)} for all of them (${t.test.current.n}).` });
+  } else waiting.push({ what: 'Minimum setup score', n: scored.length });
 
   // 4. A minimum IV rank for selling premium (Oct 2026).
   //
