@@ -874,6 +874,13 @@ export function calc0DTE(inputs) {
     : dVixRem * 0.55;
   const gridStep = roundTo > 0 ? roundTo : 0.5;
   const creditW = Math.max(gridStep, Math.round(price * 0.003 / gridStep) * gridStep);
+  // ── 0DTE bull put spreads: short at the VIX1D EM, hold to expiry (Dec 2026) ──
+  // Accepted suggestion "learn-grid-put": picked from the learn grid's 9 anchor × exit
+  // combinations on the earlier 54 sessions; on the latest 28 it made +2.38R against
+  // +0.30R for the old default (IVX EM, close at 25%). Modelled marks on the real path.
+  // The VIX1D EM is the same √365 figure, time-scaled, as the "VIX1D EM" strike choice.
+  // Bear call spreads keep the IVX EM (accepted "keep"). Without VIX1D, the IVX EM.
+  const putAtV1D = em365V1D > 0;
 
   // ── Pullback buffer on 0DTE verticals (Aug 2026) ──
   // A debit vertical put its long leg at spot, so its cliff was zero points away: one tick
@@ -997,10 +1004,12 @@ export function calc0DTE(inputs) {
         ? [leg('Long put', p-wideW-D), leg('Short put', p-wideW), leg('Short call', p+tightW), leg('Long call', p+tightW+D)]
         : [leg('Long put', p-tightW-D), leg('Short put', p-tightW), leg('Short call', p+wideW), leg('Long call', p+wideW+D)];
     } else if (legStrat === 'Bull put spread' || legStrat === 'Bear call spread') {
-      // Short at the IVX EM (plus the pullback buffer, which pushes it further out),
-      // long a fixed creditW beyond it. The other anchors are strike choices below.
+      // Short at the side's default anchor (plus the pullback buffer, which pushes it
+      // further out), long a fixed creditW beyond it. The other anchors are strike
+      // choices below. Bear calls: the IVX EM. Bull puts: the VIX1D EM (Dec 2026).
       const isPut = legStrat === 'Bull put spread', dir = isPut ? -1 : 1, nm = isPut ? 'put' : 'call';
-      const sh = R(p + dir * (ivxEM + ivxEM * vBufFrac));
+      const anchorDist = isPut && putAtV1D ? em365V1D * tScale : ivxEM;
+      const sh = R(p + dir * (anchorDist + ivxEM * vBufFrac));
       legs = [{ label: `Short ${nm}`, strike: sh }, { label: `Long ${nm}`, strike: sh + dir * creditW }];
     } else if (isDebitVertical) {
       // Long at the money less the buffer; short a fixed creditW toward the trade.
@@ -1070,7 +1079,8 @@ export function calc0DTE(inputs) {
   // there the shift pushes the short further OTM, which is straightforwardly safer and
   // simply collects less premium.
   let vertVariants = null;
-  const vertVariantId = inputs.vertVariant || 'engine';
+  const vertVariantId = (legStrat === 'Bull put spread' && putAtV1D && inputs.vertVariant === 'em1d')
+    ? 'engine' : (inputs.vertVariant || 'engine');
   if (VERTICALS.includes(legStrat) && price > 0 && D > 0) {
     const p = price;
     const isCall = legStrat === 'Bull call spread' || legStrat === 'Bear call spread';
@@ -1168,7 +1178,14 @@ export function calc0DTE(inputs) {
         return { id, label, basis: 'anchor', shift: 0, dRem: ivxEM, legs: pair, width: creditW,
           otmEM: ivxEM > 0 ? Math.abs(sh - p) / ivxEM : 0, otmRuler: 'IVX' };
       };
-      vertVariants = [
+      // Bull puts default to the VIX1D EM (Dec 2026): 'engine' is that tile, the IVX EM
+      // moves to 'ivx', and 'em1d' (what the credit-spread plan asks for in a weak tape)
+      // is the same anchor, so it resolves to 'engine'.
+      vertVariants = legStrat === 'Bull put spread' && putAtV1D ? [
+        credit('engine', 'VIX1D EM', em365V1D * tScale),
+        credit('ivx', 'IVX EM', ivxEM),
+        credit('half1d', '½ VIX1D EM', 0.5 * em365V1D * tScale),
+      ] : [
         credit('engine', 'IVX EM', ivxEM),
         em365V1D > 0 ? credit('half1d', '½ VIX1D EM', 0.5 * em365V1D * tScale) : null,
         em365V1D > 0 ? credit('em1d', 'VIX1D EM · further', em365V1D * tScale) : null,
@@ -1195,7 +1212,16 @@ export function calc0DTE(inputs) {
     exitTarget = { hold: true, target: null,
       why: 'cash-settled: hold to expiry, no profit-target order — beat +50% and the 15:30 exit in the 6-year replay' };
   }
-  if ((legStrat === 'Bull put spread' || legStrat === 'Bear call spread') && price > 0 && ivxEM > 0) {
+  // Bull put spreads at the VIX1D EM hold to expiry (Dec 2026, accepted "learn-grid-put"),
+  // where the underlying is cash-settled — the same line the debit verticals hold to: an
+  // SPY/QQQ/IWM short put left to expire can be assigned 100 shares, so those keep the
+  // distance target below. Another strike choice keeps the distance target too.
+  const putHold = legStrat === 'Bull put spread' && putAtV1D && vertVariantId === 'engine' && isCashSettled0(underlying);
+  if (putHold && price > 0 && legs.length) {
+    const shortLeg = legs.find(l => /short/i.test(l.label || ''));
+    exitTarget = { hold: true, target: null, otm: shortLeg && ivxEM > 0 ? Math.abs(shortLeg.strike - price) / ivxEM : null,
+      why: 'short at the VIX1D EM, cash-settled: hold to expiry, no profit-target order — beat closing at 25% on the latest 28 sessions of our own learn grid' };
+  } else if ((legStrat === 'Bull put spread' || legStrat === 'Bear call spread') && price > 0 && ivxEM > 0) {
     const shortLeg = legs.find(l => /short/i.test(l.label || ''));
     const otm = shortLeg ? Math.abs(shortLeg.strike - price) / ivxEM : null;
     if (otm != null) exitTarget = otm > 1.4

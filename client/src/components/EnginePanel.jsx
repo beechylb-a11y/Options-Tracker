@@ -348,6 +348,12 @@ function StrikeChoices({ variants, active, strat, plan, check, emRem, onPick, fe
     half1d: 'Short at half the VIX1D expected move (VIX1D ÷ √365). The other anchor that paid best in the study; usually a little nearer the money than IVX.',
     em1d: 'Short at a full VIX1D expected move — further out, higher win rate, much smaller credit. The study called this "likely too far" in normal markets; it held up best on down-trend days in our replay.',
   };
+  // Bull put spreads default to the VIX1D EM (Dec 2026, accepted from the learn grid):
+  // 'engine' is that tile there and the IVX EM is 'ivx'.
+  if (/Bull put/.test(strat || '')) Object.assign(tip, {
+    engine: 'Short at a full VIX1D expected move (VIX1D ÷ √365), held to expiry where cash-settled. The engine\u2019s default for bull puts since Dec 2026: on our own learn grid it beat the IVX EM closed at 25% out of sample (+2.38R against +0.30R over 28 sessions). Fixed width.',
+    ivx: 'Short at the IVX expected move — the 0DTE straddle × 0.85, tastytrade\u2019s brown bar, closed at 25–50% by distance. The bull-put default until Dec 2026. Fixed width.',
+  });
   const tile = (id, label, strikes, sub, title, disabled) => {
     const on = active === id;
     return (

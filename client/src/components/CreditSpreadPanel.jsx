@@ -111,11 +111,15 @@ export default function CreditSpreadPanel({ r, price, underlying, bridgeUrl, cur
   const p = Number(price) || 0;
   const step = p >= 1000 ? 5 : p >= 100 ? 1 : 0.5;
   const v1dDist = r && r.em365V1D > 0 ? r.em365V1D * Math.min(1.07, rangeLeft(h) / rangeLeft(0.5)) : null;
-  const distOf = a => a === 'em1d' ? v1dDist : ivx;
+  // Bull puts default to the VIX1D EM (Dec 2026): on the put side 'engine' is that anchor
+  // and 'em1d' resolves to it in the engine. Calls keep 'engine' = IVX EM.
+  const anchorOf = (side, a) => (side === 'put' && v1dDist && (a === 'engine' || a === 'em1d') ? 'engine' : a);
+  const isV1D = (side, a) => a === 'em1d' || (side === 'put' && v1dDist && a === 'engine');
+  const distOf = (side, a) => isV1D(side, a) ? v1dDist : ivx;
   const shortOf = (side, a) => {
     // Same construction as calc0dte: the anchor distance plus the pullback buffer (a share
     // of the IVX EM once the day has used >40% of its move), rounded to the grid.
-    const d = distOf(a);
+    const d = distOf(side, a);
     if (!(p > 0) || !(d > 0)) return null;
     const buf = (ivx || 0) * (r && r.pullbackFrac > 0 ? Math.min(0.4, r.pullbackFrac) : 0);
     const k = Math.round((side === 'put' ? p - d - buf : p + d + buf) / step) * step;
@@ -147,7 +151,7 @@ export default function CreditSpreadPanel({ r, price, underlying, bridgeUrl, cur
     const name = isPut ? 'Bull put spread' : 'Bear call spread';
     const blocked = !isPut && plan.blocked.call;
     const suggested = plan.side === side && !blocked;
-    const onTicket = currentStrat === name && (currentVariant || 'engine') === plan.anchor;
+    const onTicket = currentStrat === name && anchorOf(side, currentVariant || 'engine') === anchorOf(side, plan.anchor);
     // The engine's own strikes for this side and anchor when it can give them; the
     // estimate below only when it can't (marked ~).
     const eng = previewLegs ? previewLegs(side, plan.anchor) : null;
@@ -173,7 +177,7 @@ export default function CreditSpreadPanel({ r, price, underlying, bridgeUrl, cur
         <div className="mono" style={{ marginTop: 6, fontSize: 13, color: C.text }}>
           {k != null ? <>{approx ? '~' : ''}short <b>{k}</b>{kLong != null ? ` · long ${kLong}` : ''}</> : 'strikes on build'}
         </div>
-        <div style={{ marginTop: 3, fontSize: 12, color: C.grey }}>{isPut ? 'profits above the short' : 'profits below the short'} · {plan.anchor === 'em1d' ? 'VIX1D EM' : 'IVX EM'}</div>
+        <div style={{ marginTop: 3, fontSize: 12, color: C.grey }}>{isPut ? 'profits above the short' : 'profits below the short'} · {isV1D(side, plan.anchor) ? 'VIX1D EM' : 'IVX EM'}</div>
       </button>
     );
   };
