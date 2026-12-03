@@ -2,6 +2,8 @@
 // page already shares (utils/stats.mergeClosedTrades), so the cards cannot disagree
 // with the header, the Journal or Analytics. Dates are New York session dates.
 
+import { isCashSettled0 } from '../engine/data';
+
 const DAY = 864e5;
 const pnlOf = t => parseFloat(t['Total P&L ($)']) || 0;
 const dateOf = t => String(t['Close Date'] || t['Entry Date'] || '').slice(0, 10);
@@ -127,4 +129,89 @@ export function paceForMonth(pnl, startBank, todayISO) {
   const daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate(), d = Number(todayISO.slice(8, 10));
   if (!(startBank > 0) || !d) return null;
   return Math.round(pnl * daysIn / d / startBank * 1000) / 10;
+}
+
+// ── Overview by theme (Dec 2026) ──────────────────────────────────────────────
+// Now / Open / Results / Analytics. The open-trade tile leads with the time left to its
+// exit; the Analytics tiles are the picture versions of the Analytics page's answers.
+
+const ymdDays = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(4, 6) - 1, +b.slice(6, 8)) - Date.UTC(+a.slice(0, 4), +a.slice(4, 6) - 1, +a.slice(6, 8))) / DAY);
+const ymdShift = (y, n) => { const d = new Date(Date.UTC(+y.slice(0, 4), +y.slice(4, 6) - 1, +y.slice(6, 8)) + n * DAY); return d.toISOString().slice(0, 10).replace(/-/g, ''); };
+const hhmm = s => { const m = /^(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? +m[1] * 60 + +m[2] : null; };
+
+/** The 0DTE exit clock when the check-up has none: iron fly 13:30, cash-settled 15:30, the rest 15:45 (ET). */
+export function ruleExitEt(row) {
+  if (/iron\s*(fly|butterfly)/i.test(String(row && row.strategy || ''))) return '13:30';
+  return isCashSettled0(row && row.underlying) ? '15:30' : '15:45';
+}
+
+/**
+ * Time to the exit, for the tile's ring. The Open tab's numbers when the check-up gave
+ * them (exitEt / minutesToExit for 0DTE, closeYmd for 45DTE), the trading rules otherwise.
+ * @returns { big, sub, frac (0..1 of the hold used), due (bool), sortKey (minutes) } | null
+ */
+export function exitClock(row, { nowMin, todayYmd }) {
+  if (!row) return null;
+  if (row.is0) {
+    const exitEt = row.exitEt || ruleExitEt(row);
+    const end = hhmm(exitEt);
+    const left = row.minutesToExit != null ? row.minutesToExit : end - nowMin;
+    const start = hhmm(row.r && row.r.entryTime) ?? 570;
+    const frac = Math.max(0, Math.min(1, (end - left - start) / Math.max(1, end - start)));
+    if (!(left > 0)) return { big: 'Now', sub: `${exitEt} exit passed`, frac: 1, due: true, sortKey: 0 };
+    const h = Math.floor(left / 60), m = left % 60;
+    return { big: h ? `${h}h ${String(m).padStart(2, '0')}` : `${m}m`, sub: `to ${exitEt}`, frac, due: left <= 30, sortKey: left };
+  }
+  const close = row.closeYmd || (row.expiry ? ymdShift(row.expiry, -21) : null);
+  if (!close) return null;
+  const left = ymdDays(todayYmd, close);
+  const start = row.startYmd || todayYmd;
+  const span = Math.max(1, ymdDays(start, close));
+  const frac = Math.max(0, Math.min(1, ymdDays(start, todayYmd) / span));
+  const sortKey = 1e4 + Math.max(0, left) * 1440;
+  if (left <= 0) return { big: 'Now', sub: '21 DTE reached', frac: 1, due: true, sortKey: 1e4 };
+  return { big: `${left}d`, sub: 'to 21 DTE', frac, due: left <= 3, sortKey };
+}
+
+/** Open risk by account: [{ id, risk }], largest first, and the total. */
+export function riskByAccount(rows, riskOf) {
+  const by = new Map();
+  for (const r of rows || []) {
+    if (!(Number(r.qtyOpen) > 0)) continue;
+    const v = riskOf(r);
+    if (!(v > 0)) continue;
+    const id = r.account || '';
+    by.set(id, (by.get(id) || 0) + v);
+  }
+  const parts = [...by.entries()].map(([id, risk]) => ({ id, risk })).sort((a, b) => b.risk - a.risk);
+  return { parts, total: parts.reduce((a, p) => a + p.risk, 0) };
+}
+
+/** Closed engine tickets (storyTrades rows) in the last `days`, by close date. */
+export function recentStory(trades, todayISO, days = 90) {
+  const from = addDays(todayISO, -days);
+  return (trades || []).filter(t => String(t.closeDate || '') >= from);
+}
+
+/** Average win, average loss (positive), profit factor. */
+export function winLoss(trades) {
+  const w = (trades || []).filter(t => t.pnl > 0), l = (trades || []).filter(t => t.pnl < 0);
+  const sw = w.reduce((a, t) => a + t.pnl, 0), sl = -l.reduce((a, t) => a + t.pnl, 0);
+  return { avgWin: w.length ? sw / w.length : null, avgLoss: l.length ? sl / l.length : null,
+    pf: sl > 0 ? sw / sl : null, wins: w.length, losses: l.length };
+}
+
+/** Average R of the trades that carry one. */
+export function avgR(trades) {
+  const rs = (trades || []).map(t => t.r).filter(r => r != null && Number.isFinite(r));
+  return rs.length ? rs.reduce((a, r) => a + r, 0) / rs.length : null;
+}
+
+/** Running drawdown from the peak, in $, one point per close; worst is the deepest (≤ 0). */
+export function drawdownPath(trades) {
+  const xs = [...(trades || [])].sort((a, b) => String(a.closeDate).localeCompare(String(b.closeDate)));
+  let eq = 0, peak = 0, worst = 0;
+  const path = [0];
+  for (const t of xs) { eq += t.pnl; peak = Math.max(peak, eq); const dd = eq - peak; worst = Math.min(worst, dd); path.push(dd); }
+  return { path, worst };
 }

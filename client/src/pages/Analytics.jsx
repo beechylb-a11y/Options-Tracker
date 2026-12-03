@@ -19,13 +19,14 @@ import { storyTrades, normStrategy } from '../utils/tradeStory';
 import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from '../components/StoryViews';
 import AutotrackCard from '../components/AutotrackCard';
 import HonestyPanel from '../components/HonestyPanel';
+import { takeAnalyticsSection } from '../utils/analyticsJump';
 
 export default function Analytics({ authenticated, account, accounts = [] }) {
   const [tracker, setTracker] = useState([]);
   const [decisions, setDecisions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [section, setSection] = useState('edge');
+  const [section, setSection] = useState(() => takeAnalyticsSection() || 'edge');
   const [tradeLog, setTradeLog] = useState([]);
 
   function loadData() {
