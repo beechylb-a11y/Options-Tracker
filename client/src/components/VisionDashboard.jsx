@@ -211,8 +211,8 @@ export function MonthlyTargetCard({ account, accounts, tracker, decisions, onAcc
   const single = !per ? (members[0] || accounts.find(a => a.id === account) || null) : null;
   const arrows = (
     <span style={{ display: 'inline-flex', gap: 6 }}>
-      <button type="button" className="vd-round" style={{ width: 34, height: 34 }} onClick={() => setBack(b => b + 1)} aria-label="Previous month"><ArrowDown size={15} /></button>
-      <button type="button" className="vd-round" style={{ width: 34, height: 34 }} onClick={() => setBack(b => Math.max(0, b - 1))} disabled={back === 0} aria-label="Next month"><ArrowUp size={15} /></button>
+      <button type="button" className="vd-round" style={{ width: 28, height: 28 }} onClick={() => setBack(b => b + 1)} aria-label="Previous month"><ArrowDown size={15} /></button>
+      <button type="button" className="vd-round" style={{ width: 28, height: 28 }} onClick={() => setBack(b => Math.max(0, b - 1))} disabled={back === 0} aria-label="Next month"><ArrowUp size={15} /></button>
     </span>
   );
   const saved = updated => { setEditing(null); onAccountsChange && onAccountsChange(updated); };
@@ -220,11 +220,11 @@ export function MonthlyTargetCard({ account, accounts, tracker, decisions, onAcc
   const editStart = editAcct ? (per ? (per.find(x => x.a.id === editing) || {}).m?.start : m.start) || 0 : 0;
 
   return (
-    <section className="card vd-card vd-target" data-testid="vd-target" data-layout={per ? 'rings' : 'compact'} style={{ padding: '18px 22px' }}>
-      <div className="flex items-center gap-3" style={{ marginBottom: 12 }}>
+    <section className="card vd-card vd-target vd-compact" data-testid="vd-target" data-layout={per ? 'rings' : 'compact'}>
+      <div className="flex items-center gap-3" style={{ marginBottom: 8 }}>
         <div className="flex-1 min-w-0">
-          <h3 className="vd-h" style={{ fontSize: 19 }}>Monthly target</h3>
-          <div style={{ ...lab, fontSize: 13 }}>{monthLbl}{per ? ` · ${fmt$(m.pnl)} of ${fmt$(m.targetAmt)}` : ''}</div>
+          <span style={lab}>Monthly target · {monthLbl}</span>
+          {per && <div className="num" style={{ ...lab, fontSize: 12.5 }}>{fmt$(m.pnl)} of {fmt$(m.targetAmt)}</div>}
         </div>
         {arrows}
       </div>
@@ -232,7 +232,7 @@ export function MonthlyTargetCard({ account, accounts, tracker, decisions, onAcc
         <TargetEditor acct={editAcct} start={editStart} accounts={accounts} onSaved={saved} onCancel={() => setEditing(null)} />
       ) : per ? (
         <div className="flex items-center gap-4">
-          <Rings size={150} items={per.slice(0, 4).map(x => ({ color: accountColor(x.a.id, accounts), frac: pctOf(x.m) }))}>
+          <Rings size={118} stroke={8} gap={12} items={per.slice(0, 4).map(x => ({ color: accountColor(x.a.id, accounts), frac: pctOf(x.m) }))}>
             <span className="num" data-testid="vd-target-pct" style={{ fontSize: 26, fontWeight: 600, lineHeight: 1 }}>{m.targetAmt > 0 ? Math.round(frac * 100) : '—'}%</span>
             <span style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.86)', marginTop: 3 }}>all accounts</span>
           </Rings>
@@ -251,7 +251,7 @@ export function MonthlyTargetCard({ account, accounts, tracker, decisions, onAcc
         </div>
       ) : (
         <div className="flex items-center gap-4">
-          <Rings size={104} items={[{ color: single ? accountColor(single.id, accounts) : '#6aa8ff', frac }]}>
+          <Rings size={92} stroke={8} items={[{ color: single ? accountColor(single.id, accounts) : '#6aa8ff', frac }]}>
             <span className="num" data-testid="vd-target-pct" style={{ fontSize: 24, fontWeight: 600, lineHeight: 1 }}>{m.targetAmt > 0 ? Math.round(frac * 100) : '—'}%</span>
           </Rings>
           <div className="flex-1 min-w-0" style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -287,7 +287,7 @@ function AreaLine({ points, height = 150 }) {
     </svg>
   );
 }
-function PnlCard({ trades, config, bank }) {
+function PnlCard({ trades, config, bank, compact = false }) {
   const todayISO = nyISODate();
   const hasToday = useMemo(() => trades.some(t => String(t['Close Date'] || '').slice(0, 10) === todayISO), [trades, todayISO]);
   const [period, setPeriod] = useState(hasToday ? 'today' : 'week');
@@ -295,6 +295,30 @@ function PnlCard({ trades, config, bank }) {
   const cap = Number(config?.maxDailyLoss) || 0;
   const pctBank = bank > 0 ? Math.round(s.total / bank * 1000) / 10 : null;
   const title = { today: 'P&L today', week: 'P&L this week', month: 'P&L this month' }[period];
+  if (compact) {
+    // Layer 1 (Dec 2026): the number first, the line as a strip, the last closes as one row.
+    return (
+      <section className="card vd-card vd-pnl vd-compact" data-testid="vd-pnl">
+        <div className="flex items-center justify-between gap-2">
+          <span style={lab}>{title}</span>
+          <Seg options={[['today', 'Day'], ['week', 'Wk'], ['month', 'Mo']]} value={period} onChange={setPeriod} testid="vd-pnl-period" />
+        </div>
+        <div className="flex items-baseline gap-2 mt-1" style={{ flexWrap: 'wrap' }}>
+          <span className="num vd-big" data-testid="vd-pnl-value" style={{ color: s.total < 0 ? VTONE.red : '#fff' }}>{money(s.total)}</span>
+          {period === 'today' && cap > 0 && <span style={{ ...lab, fontSize: 13 }}>/ {fmt$(cap)} loss cap</span>}
+        </div>
+        <div style={{ ...lab, fontSize: 12.5 }}>
+          {pctBank != null && <>{pctBank >= 0 ? '+' : ''}{pctBank}% of bank · </>}{s.count} closed
+        </div>
+        <div className="vd-pnl-line"><AreaLine points={s.points} height={56} /></div>
+        <div className="vd-steps-mini" data-testid="vd-pnl-steps">
+          {s.steps.length ? s.steps.slice(-4).map((p, i) => (
+            <span key={i} className="num"><b style={{ color: p.pnl < 0 ? VTONE.red : VTONE.green }}>{money(p.pnl)}</b> {p.label}</span>
+          )) : <span>{period === 'today' ? 'Nothing closed yet today' : 'Nothing closed yet'}</span>}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="card vd-card vd-pnl" data-testid="vd-pnl">
       <div className="flex items-start justify-between gap-4">
@@ -330,18 +354,17 @@ function WeekTradesCard({ trades }) {
   const w = useMemo(() => weekCounts(trades, nyISODate(), 8), [trades]);
   const mx = Math.max(1, ...w.counts);
   return (
-    <section className="card vd-card" data-testid="vd-week">
-      <div style={lab}>This week</div>
-      <h3 className="vd-h">Trades</h3>
-      <div className="flex items-end justify-between mt-4 gap-3" style={{ minHeight: 150 }}>
-        <div>
-          <div className="num" style={{ fontSize: 52, fontWeight: 600, lineHeight: 1 }}>{w.now}</div>
-          {w.change != null && <div className="mt-2"><Delta v={w.change} suffix="%" /></div>}
-          <div style={{ ...lab, fontSize: 12.5, marginTop: 6 }}>last week {w.prev}</div>
+    <section className="card vd-card vd-compact" data-testid="vd-week">
+      <div style={lab}>Trades this week</div>
+      <div className="flex items-end justify-between mt-2 gap-3" style={{ flex: 1 }}>
+        <div style={{ flex: 'none' }}>
+          <div className="num vd-big">{w.now}</div>
+          {w.change != null && <div className="mt-1"><Delta v={w.change} suffix="%" /></div>}
+          <div style={{ ...lab, fontSize: 12.5, marginTop: 4, whiteSpace: 'nowrap' }}>last week {w.prev}</div>
         </div>
-        <div className="flex items-end gap-2" style={{ height: 140 }} title="Trades closed per week, last 8 weeks">
+        <div className="flex items-end justify-end gap-1.5" style={{ height: 96, flex: 1, minWidth: 0 }} title="Trades closed per week, last 8 weeks">
           {w.counts.map((c, i) => (
-            <span key={i} style={{ width: 14, height: Math.max(8, c / mx * 136), borderRadius: 8,
+            <span key={i} style={{ flex: '0 1 12px', minWidth: 5, height: Math.max(6, c / mx * 92), borderRadius: 6,
               background: i === w.counts.length - 1 ? 'linear-gradient(180deg,#6aa8ff,#3d82f0)' : 'linear-gradient(180deg, rgba(255,255,255,0.55), rgba(255,255,255,0.12))' }} />
           ))}
         </div>
@@ -358,29 +381,32 @@ function NeedsYouCard({ rows, expiries, onReview }) {
   const first = ny[0];
   if (!first || hide) {
     return (
-      <section className="card vd-card" data-testid="vd-needs">
-        <div style={lab}>{open.length} open</div>
-        <h3 className="vd-h">Nothing needs you</h3>
-        <p style={{ ...lab, fontSize: 13.5, marginTop: 10, lineHeight: 1.45 }}>{open.length ? 'Open positions are inside their plan: no roll or time exit due.' : 'No open positions.'}</p>
-        {open.length > 0 && <button type="button" className="vd-pill-btn mt-4" onClick={onReview}>Open ›</button>}
+      <section className="card vd-card vd-compact" data-testid="vd-needs">
+        <span style={lab}>Needs you</span>
+        <div style={{ fontSize: 19, fontWeight: 600, marginTop: 4 }}>Nothing due</div>
+        <p style={{ ...lab, fontSize: 13, marginTop: 6, lineHeight: 1.45, flex: 1 }}>{open.length ? `${open.length} open, all inside their plan: no roll or time exit due.` : 'No open positions.'}</p>
+        {open.length > 0 && <button type="button" className="vd-pill-btn mt-2" style={{ alignSelf: 'flex-start', padding: '7px 14px' }} onClick={onReview}>Open ›</button>}
       </section>
     );
   }
-  const r = first.row;
+  // Dec 2026: up to three, one line each, so the card says everything due at once.
   return (
-    <section className="card vd-card" data-testid="vd-needs">
-      <div className="flex items-start justify-between">
-        <div>
-          <div style={lab}>{ny.length} need{ny.length === 1 ? 's' : ''} you</div>
-          <h3 className="vd-h">{first.title}</h3>
-        </div>
-        <button type="button" className="vd-round vd-round-sm" onClick={() => setHide(true)} aria-label="Hide"><X size={18} /></button>
+    <section className="card vd-card vd-compact" data-testid="vd-needs">
+      <div className="flex items-center justify-between gap-2">
+        <span style={{ ...lab, color: VTONE.amber, fontWeight: 600 }}>{ny.length} need{ny.length === 1 ? 's' : ''} you</span>
+        <button type="button" className="vd-round" style={{ width: 30, height: 30 }} onClick={() => setHide(true)} aria-label="Hide"><X size={14} /></button>
       </div>
-      <span className="vd-badge mt-2">{first.badge}</span>
-      <div style={{ ...lab, marginTop: 12, lineHeight: 1.4 }}>{r.underlying} {bareStrategy(r.strategy).toLowerCase()} {r.legs || ''}</div>
-      <button type="button" className="vd-slide mt-4" onClick={onReview} data-testid="vd-needs-review">
-        <span className="vd-slide-knob">›</span><span style={{ opacity: 0.8 }}>Review in Open</span>
-      </button>
+      <div className="flex flex-col gap-2 mt-2" style={{ flex: 1 }}>
+        {ny.slice(0, 3).map((it, i) => (
+          <div key={i} className="flex items-center gap-2" data-testid="vd-needs-item" style={{ fontSize: 13.5, minWidth: 0 }}>
+            <span className="vd-badge" style={{ flex: 'none', padding: '2px 8px', fontSize: 11.5 }}>{it.badge}</span>
+            <span style={{ fontWeight: 600, flex: 'none' }}>{it.title}</span>
+            <span style={{ ...lab, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.row.underlying} {bareStrategy(it.row.strategy).toLowerCase()}</span>
+          </div>
+        ))}
+        {ny.length > 3 && <span style={{ ...lab, fontSize: 12.5 }}>+{ny.length - 3} more</span>}
+      </div>
+      <button type="button" className="vd-pill-btn mt-2" style={{ alignSelf: 'flex-start', padding: '7px 14px' }} onClick={onReview} data-testid="vd-needs-review">Review in Open ›</button>
     </section>
   );
 }
@@ -391,18 +417,18 @@ function RealisedCard({ trades }) {
   const bars = useMemo(() => realisedBars(trades, mode, nyISODate()), [trades, mode]);
   const mx = Math.max(1, ...bars.map(b => Math.abs(b.pnl)));
   return (
-    <section className="card vd-card" data-testid="vd-realised">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="vd-h">Realised P&amp;L ($)</h3>
-        <Seg options={[['week', 'Week'], ['month', 'Month'], ['year', 'Year']]} value={mode} onChange={setMode} testid="vd-realised-mode" />
+    <section className="card vd-card vd-compact" data-testid="vd-realised">
+      <div className="flex items-center justify-between gap-2">
+        <span style={lab}>Realised P&amp;L</span>
+        <Seg options={[['week', 'Wk'], ['month', 'Mo'], ['year', 'Yr']]} value={mode} onChange={setMode} testid="vd-realised-mode" />
       </div>
-      <div className="flex items-end gap-4 mt-5" style={{ height: 200 }}>
+      <div className="flex items-end gap-2 mt-2" style={{ height: 128 }}>
         {bars.map((b, i) => (
           <div key={i} className="flex-1 flex flex-col items-center justify-end gap-2 h-full" title={`${b.label}: ${fmt$(b.pnl)}`}>
             {(b.now || Math.abs(b.pnl) === mx) && b.pnl !== 0 && <span className="vd-tag">{money(b.pnl)}</span>}
-            <span style={{ width: '100%', maxWidth: 44, height: Math.max(b.pnl ? 6 : 3, Math.abs(b.pnl) / mx * 150), borderRadius: 12, opacity: b.future ? 0.35 : 1,
+            <span style={{ width: '100%', maxWidth: 34, height: Math.max(b.pnl ? 5 : 3, Math.abs(b.pnl) / mx * 78), borderRadius: 9, opacity: b.future ? 0.35 : 1,
               background: b.now ? 'linear-gradient(180deg,#6aa8ff,#3d82f0)' : b.pnl < 0 ? 'linear-gradient(180deg, rgba(255,163,154,0.85), rgba(255,163,154,0.35))' : 'linear-gradient(180deg, rgba(255,255,255,0.6), rgba(255,255,255,0.14))' }} />
-            <span style={{ ...lab, fontSize: 13 }}>{b.label}</span>
+            <span style={{ ...lab, fontSize: 12 }}>{b.label}</span>
           </div>
         ))}
       </div>
@@ -424,9 +450,9 @@ function useHistory(sym) {
   useSyncExternalStore(f => { histSubs.add(f); return () => histSubs.delete(f); }, () => (history.get(sym) || []).length);
   return { q, px, series: history.get(sym) || [] };
 }
-function Spark({ series }) {
-  if (series.length < 2) return <div style={{ height: 120 }} />;
-  const lo = Math.min(...series), hi = Math.max(...series), W = 200, H = 120;
+function Spark({ series, H = 120 }) {
+  if (series.length < 2) return <div style={{ height: H }} />;
+  const lo = Math.min(...series), hi = Math.max(...series), W = 200;
   const pts = series.map((v, i) => `${(i / (series.length - 1)) * W},${H - 10 - (v - lo) / ((hi - lo) || 1) * (H - 30)}`).join(' ');
   return (
     <svg width="100%" height={H} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
@@ -435,9 +461,21 @@ function Spark({ series }) {
     </svg>
   );
 }
-function SpxTile({ wide = false, card = false }) {
+function SpxTile({ wide = false, card = false, compact = false }) {
   const { q, px, series } = useHistory('SPX');
   const chg = px > 0 && q.close ? (px / q.close - 1) * 100 : null;
+  if (compact) {
+    return (
+      <section className="card vd-card vd-compact" data-testid="vd-spx">
+        <div className="flex items-center gap-2"><span style={lab}>SPX</span><span className="vd-live-pill" style={{ marginLeft: 'auto' }}>{q && q.ts ? 'LIVE' : 'NO FEED'}</span></div>
+        <div className="flex items-baseline gap-2 mt-1" style={{ flexWrap: 'wrap' }}>
+          <span className="num vd-big">{px > 0 ? px.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—'}</span>
+          {chg != null && <span className={`vd-delta ${chg >= 0 ? 'up' : 'down'}`}>{chg >= 0 ? '+' : '−'}{Math.abs(chg).toFixed(2)}%</span>}
+        </div>
+        <div style={{ flex: 1, minHeight: 40, marginTop: 6 }} className="-mx-2"><Spark series={series} H={64} /></div>
+      </section>
+    );
+  }
   return (
     <div className={`card vd-tile${wide ? ' vd-tile-wide' : ''}${card ? ' vd-solo' : ''}`} data-testid="vd-spx">
       <div className="flex items-center gap-2"><Activity size={22} /><span className="vd-live-pill">{q && q.ts ? 'LIVE' : 'NO FEED'}</span></div>
@@ -453,7 +491,7 @@ function SpxTile({ wide = false, card = false }) {
 // Batting average (Nov 2026): a dial with a ring per real-money account and the
 // overall number in the centre, red under 65, amber 65–75, green 75+. Paper is listed
 // but not counted. One account picked → just that account.
-export function BattingTile({ tracker, decisions, accounts = [], account }) {
+export function BattingTile({ tracker, decisions, accounts = [], account, dial = 190 }) {
   const [days, setDays] = useState(90);
   const b = useMemo(() => battingByAccount({ tracker, decisions, accounts, todayISO: nyISODate(), days }), [tracker, decisions, accounts, days]);
   const one = account && account !== 'all' ? b.rows.find(r => r.id === account) : null;
@@ -466,7 +504,7 @@ export function BattingTile({ tracker, decisions, accounts = [], account }) {
         background: days === v ? 'rgba(255,255,255,0.9)' : 'transparent', color: days === v ? '#2a2622' : 'rgba(255,255,255,0.85)' }}>{t}</button>
   );
   return (
-    <div className="card vd-tile vd-tile-wide vd-solo" data-testid="vd-win">
+    <div className={`card vd-tile vd-tile-wide vd-solo${dial < 190 ? ' vd-compact' : ''}`} data-testid="vd-win">
       <div className="flex items-center gap-2">
         <Target size={22} />
         <span style={{ fontSize: 16 }}>Batting average</span>
@@ -474,10 +512,10 @@ export function BattingTile({ tracker, decisions, accounts = [], account }) {
         <span className="ml-auto" style={{ display: 'inline-flex', gap: 2, padding: 2, borderRadius: 999, background: 'rgba(0,0,0,0.18)' }}>{seg(90, '90d')}{seg(null, 'All')}</span>
       </div>
       <div className="flex items-center gap-4 mt-2" style={{ flexWrap: 'wrap' }}>
-        <div style={{ flex: '0 0 auto', width: 'min(190px, 100%)' }}>
-          <BattingDial rings={rings} overall={overall} size={190} label={one ? one.name : 'all real accounts'} />
+        <div style={{ flex: '0 0 auto', width: `min(${dial}px, 100%)` }}>
+          <BattingDial rings={rings} overall={overall} size={dial} label={one ? one.name : 'all real accounts'} />
         </div>
-        <div style={{ flex: '1 1 130px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="ba-rows">
+        <div style={{ flex: '1 1 140px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }} data-testid="ba-rows">
           {rows.map(r => {
             const z = baZone(r.ba);
             return (
@@ -489,7 +527,7 @@ export function BattingTile({ tracker, decisions, accounts = [], account }) {
               </div>
             );
           })}
-          {!one && <div style={{ ...lab, fontSize: 12 }}>Red under 65 · amber 65–75 · green 75+</div>}
+          {!one && <div style={{ ...lab, fontSize: 11.5 }}>red &lt; 65 · amber 65–75 · green 75+</div>}
         </div>
       </div>
     </div>
@@ -637,10 +675,73 @@ export function PositionCard({ row, accounts }) {
   );
 }
 
+function MiniRing({ frac, color, size = 30 }) {
+  const st = 4, r = (size - st) / 2, c = 2 * Math.PI * r;
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ flex: 'none' }}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth={st} />
+      {frac > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={st} strokeLinecap="round"
+        strokeDasharray={`${c * Math.min(1, frac)} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />}
+    </svg>
+  );
+}
+// One open trade as a row (Dec 2026, second pass): the same facts as the card — what it
+// is, time to exit, P&L, stop–target, the day strip — in one line, so four trades take
+// a quarter of the height and read down a column.
+export function PositionRow({ row, accounts }) {
+  const is0 = row.is0;
+  const todayYmd = tradingSession().yyyymmdd;
+  const stCol = VTONE[row.tone] || VTONE.grey;
+  const acctCol = accountColor(row.account, accounts);
+  const acctName = (accounts || []).find(a => a.id === row.account)?.name || '';
+  const clock = exitClock(row, { nowMin: nyMinutes(new Date()), todayYmd });
+  let bars = [], nowFrac = 0;
+  if (is0) {
+    nowFrac = clock ? clock.frac : 0;
+    const N = 32;
+    bars = Array.from({ length: N }, (_, i) => (i / N <= nowFrac ? { h: 12 + (i % 3) * 4, color: stCol } : { h: 8, color: 'rgba(255,255,255,0.28)' }));
+  } else if (row.expiry && row.startYmd) {
+    bars = dayBars(row, marksFor(row.key), todayYmd).map(b => ({ ...b, h: Math.round(b.h * 0.6) }));
+    const done = bars.filter(b => b.y <= todayYmd).length;
+    nowFrac = bars.length ? done / bars.length : 0;
+  }
+  const pnlCol = row.posPnl == null ? '#fff' : row.posPnl >= 0 ? VTONE.green : VTONE.red;
+  return (
+    <div className="vd-prow" data-testid="vd-position" data-tone={row.tone}>
+      <div className="vd-prow-id">
+        <div className="vd-bubble" style={{ background: BUBBLE[0], cursor: 'default', boxShadow: `0 0 0 2.5px ${acctCol}`, width: 38, height: 38, fontSize: 11, flex: '0 0 auto', margin: 0 }}>{String(row.underlying || '').slice(0, 4)}</div>
+        <div className="min-w-0">
+          <div style={{ fontSize: 14.5, fontWeight: 600, lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{bareStrategy(row.strategy)}{row.chain ? ' · rolled' : ''}</div>
+          <div className="num" style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {row.strikes.join('/')} · {row.qtyOpen} ct{acctName ? <> · <span data-testid="vd-position-account" style={{ color: acctCol, fontWeight: 600 }}>{acctName}</span></> : null}</div>
+        </div>
+      </div>
+      <div className="vd-prow-clock" data-testid="vd-countdown" aria-label={clock ? `${clock.big} ${clock.sub}` : 'no exit date'}>
+        <MiniRing frac={clock ? clock.frac : 0} color={clock && clock.due ? VTONE.amber : stCol} />
+        <div style={{ lineHeight: 1.15, minWidth: 0 }}>
+          <div className="num" style={{ fontSize: 16, fontWeight: 600, color: clock && clock.due ? VTONE.amber : '#fff', whiteSpace: 'nowrap' }}>{clock ? clock.big : '—'}</div>
+          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.65)', whiteSpace: 'nowrap' }}>{clock ? clock.sub : 'no exit date'}</div>
+        </div>
+      </div>
+      <span className="num vd-prow-pnl" data-testid="vd-position-pnl" style={{ color: pnlCol }}>{row.posPnl == null ? '—' : fmtSigned(row.posPnl)}</span>
+      <div className="vd-prow-meter"><StopTargetMeter row={row} /></div>
+      <div className="vd-wave vd-prow-wave" aria-hidden="true">
+        {bars.map((b, i) => (
+          <span key={i} style={{ position: 'relative', height: b.h, background: b.color, opacity: b.dim ? 0.55 : 1, width: bars.length > 40 ? 2 : 3 }}>
+            {b.event && <i style={{ position: 'absolute', left: '50%', top: -9, width: 5, height: 5, marginLeft: -2.5, background: '#ffd479', transform: 'rotate(45deg)' }} />}
+          </span>
+        ))}
+        <span className="vd-wave-now" style={{ left: `${nowFrac * 100}%` }} />
+      </div>
+      <span className="vd-prow-status" data-testid="vd-position-status" style={{ background: stCol }}>{row.label}</span>
+    </div>
+  );
+}
+
 // Open risk (Dec 2026): a ring of risk against the cap, one arc per account in its colour.
 export function OpenRiskCard({ rows, cap, accounts }) {
   const { parts, total } = useMemo(() => riskByAccount(rows, liveRiskOf), [rows]);
-  const size = 150, st = 14, cx = size / 2, R = (size - st) / 2, C = 2 * Math.PI * R;
+  const size = 108, st = 11, cx = size / 2, R = (size - st) / 2, C = 2 * Math.PI * R;
   const pct = cap > 0 ? total / cap : null;
   const fill = pct != null ? Math.min(1, pct) : (total > 0 ? 1 : 0);
   let off = 0;
@@ -653,20 +754,20 @@ export function OpenRiskCard({ rows, cap, accounts }) {
   const name = id => (accounts || []).find(a => a.id === id)?.name || id || 'Unassigned';
   const tone = pct == null ? '#fff' : pct >= 1 ? VTONE.red : pct >= 0.8 ? VTONE.amber : '#fff';
   return (
-    <section className="card vd-card" data-testid="vd-risk">
-      <div style={lab}>Open risk</div>
-      <div className="flex justify-center" style={{ margin: '10px 0' }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`Open risk ${fmt$(total)}${cap > 0 ? ` of ${fmt$(cap)}` : ''}`}>
+    <section className="card vd-card vd-compact" data-testid="vd-risk">
+      <div className="flex items-baseline justify-between gap-2"><span style={lab}>Open risk</span>
+        {cap > 0 && <span className="num" style={{ fontSize: 12.5, fontWeight: 600, color: tone === '#fff' ? 'rgba(255,255,255,0.75)' : tone }}>{fmt$(total)} of {fmt$(cap)}</span>}</div>
+      <div className="flex items-center gap-4 mt-2" style={{ flex: 1 }}>
+        <svg style={{ flex: 'none' }} width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`Open risk ${fmt$(total)}${cap > 0 ? ` of ${fmt$(cap)}` : ''}`}>
           <circle cx={cx} cy={cx} r={R} fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth={st} />
           {arcs.map(a => a.len > 0 && (
             <circle key={a.id} cx={cx} cy={cx} r={R} fill="none" stroke={a.color} strokeWidth={st}
               strokeDasharray={`${Math.max(0.1, a.len - (arcs.length > 1 ? 3 : 0))} ${C}`} strokeDashoffset={-a.off} transform={`rotate(-90 ${cx} ${cx})`} />
           ))}
-          <text x="50%" y="47%" textAnchor="middle" dominantBaseline="middle" fill={tone} fontSize="32" fontWeight="600" className="num" data-testid="vd-risk-pct">{pct != null ? `${Math.round(pct * 100)}%` : fmt$(total)}</text>
-          <text x="50%" y="65%" textAnchor="middle" fill="rgba(255,255,255,0.65)" fontSize="13">{pct != null ? 'of cap' : 'no cap set'}</text>
+          <text x="50%" y="47%" textAnchor="middle" dominantBaseline="middle" fill={tone} fontSize={pct != null ? 25 : 17} fontWeight="600" className="num" data-testid="vd-risk-pct">{pct != null ? `${Math.round(pct * 100)}%` : fmt$(total)}</text>
+          <text x="50%" y="67%" textAnchor="middle" fill="rgba(255,255,255,0.65)" fontSize="11">{pct != null ? 'of cap' : 'no cap set'}</text>
         </svg>
-      </div>
-      <div className="flex flex-col gap-1.5" style={{ fontSize: 13.5 }}>
+      <div className="flex flex-col gap-1.5" style={{ fontSize: 13.5, flex: 1, minWidth: 0 }}>
         {parts.map(p => (
           <div key={p.id} className="flex items-center gap-2" data-testid="vd-risk-acct">
             <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 5, background: accountColor(p.id, accounts) }} />
@@ -676,7 +777,7 @@ export function OpenRiskCard({ rows, cap, accounts }) {
         ))}
         {!parts.length && <div style={lab}>Nothing at risk.</div>}
       </div>
-      {cap > 0 && parts.length > 0 && <div className="num" style={{ fontSize: 12.5, marginTop: 8, fontWeight: 600, color: tone === '#fff' ? 'rgba(255,255,255,0.8)' : tone }}>{fmt$(total)} of {fmt$(cap)}</div>}
+      </div>
     </section>
   );
 }
@@ -685,11 +786,11 @@ export function OpenRiskCard({ rows, cap, accounts }) {
 // Each opens its section on the Analytics page.
 function ATile({ title, right, onOpen, testid, children }) {
   return (
-    <section className="card vd-card vd-atile" data-testid={testid} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined}
+    <section className="card vd-card vd-atile vd-compact" data-testid={testid} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined}
       onClick={onOpen || undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(); } } : undefined}
       style={{ cursor: onOpen ? 'pointer' : 'default' }}>
       <div className="flex items-baseline justify-between gap-2"><span style={{ ...lab, fontSize: 13 }}>{title}</span>{right}</div>
-      <div className="mt-3">{children}</div>
+      <div className="mt-2">{children}</div>
     </section>
   );
 }
@@ -823,32 +924,35 @@ export default function VisionDashboard({ authenticated, account, accounts, onAc
   const sorted = [...board].sort((x, y) => ((exitClock(x, { nowMin, todayYmd }) || {}).sortKey ?? 1e9) - ((exitClock(y, { nowMin, todayYmd }) || {}).sortKey ?? 1e9));
   const band = (t, sub) => <div className="vd-band"><b>{t}</b>{sub ? <span>{sub}</span> : null}</div>;
 
+  // Second pass (Dec 2026), in layers of importance: Now (one row of equal cards: P&L,
+  // risk, what's due, SPX), the open trades as rows soonest exit first, then results
+  // and the 90-day analytics as compact tiles of one height.
   return (
     <div className="vd-bands" data-testid="vision-dashboard">
       {band('Now')}
       <div className="vd-row vd-row-now">
-        <PnlCard trades={closedTrades} config={config} bank={bank} />
-        <SpxTile card />
-        <NeedsYouCard rows={rows} expiries={expiries} onReview={() => onTab && onTab('open')} />
-      </div>
-      {band('Open', open.length ? `${open.length} open` : null)}
-      <div className="vd-row vd-row-open" data-testid="vd-open">
+        <PnlCard trades={closedTrades} config={config} bank={bank} compact />
         <OpenRiskCard rows={rows} cap={cap} accounts={accounts || []} />
-        {sorted.map(b => <PositionCard key={b.key} row={b} accounts={accounts || []} />)}
-        {!open.length && (
-          <section className="card vd-card" data-testid="vd-position-none">
-            <h3 className="vd-h">No open positions</h3>
-            <p style={{ ...lab, marginTop: 8 }}>Open one from the Decision Engine; it shows here with its time to exit.</p>
-            {onOpenEngine && <button type="button" className="vd-pill-btn mt-4" onClick={onOpenEngine}>Decision Engine ›</button>}
-          </section>
-        )}
+        <NeedsYouCard rows={rows} expiries={expiries} onReview={() => onTab && onTab('open')} />
+        <SpxTile compact />
       </div>
+      {band('Open trades', open.length ? `${open.length} · soonest exit first` : null)}
+      <section className="card vd-card vd-open-list" data-testid="vd-open">
+        {sorted.map(b => <PositionRow key={b.key} row={b} accounts={accounts || []} />)}
+        {!open.length && (
+          <div data-testid="vd-position-none" className="flex items-center gap-4" style={{ flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 15, fontWeight: 600 }}>No open positions</span>
+            <span style={{ ...lab, fontSize: 13 }}>Open one from the Decision Engine; it shows here with its time to exit.</span>
+            {onOpenEngine && <button type="button" className="vd-pill-btn" style={{ marginLeft: 'auto', padding: '7px 14px' }} onClick={onOpenEngine}>Decision Engine ›</button>}
+          </div>
+        )}
+      </section>
       {band('Results')}
       <div className="vd-row vd-row-results">
         <MonthlyTargetCard account={account} accounts={accounts || []} tracker={tracker} decisions={decisions} onAccountsChange={onAccountsChange} />
-        <BattingTile tracker={tracker} decisions={decisions} accounts={accounts || []} account={account} />
-        <WeekTradesCard trades={closedTrades} />
+        <BattingTile tracker={tracker} decisions={decisions} accounts={accounts || []} account={account} dial={152} />
         <RealisedCard trades={closedTrades} />
+        <WeekTradesCard trades={closedTrades} />
       </div>
       {band('Analytics', '90 days')}
       <AnalyticsTiles authenticated={authenticated} account={account} accounts={accounts || []} onOpen={onOpenAnalytics} />
