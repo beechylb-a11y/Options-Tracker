@@ -43,7 +43,7 @@ describe('the block shows what to do', () => {
     render(<EnginePanel mode="0dte" onLogTrade={() => true} accountConfig={{ id: 'acct', bankroll: 25000 }} strategyHistory={{}} toast={() => {}}
       initialState={{ i0: { ...base, netCreditDebit: '6.36', gamma: '-1.2', win: '636', risk: '3364', pop: '92' } }} />);
     const need = screen.getByTestId('need-gamma');
-    expect(need.textContent).toMatch(/Gamma risk too high — a typical day's move costs/);
+    expect(need.textContent).toMatch(/Gamma risk too high — a typical move over the 4\.5h left costs/);
     expect(screen.getByTestId('gamma-fix').textContent).toMatch(/gains from movement/);
     expect(need.textContent).toMatch(/Fetch greeks again/);
   });
