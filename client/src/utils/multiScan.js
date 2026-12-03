@@ -10,6 +10,7 @@
 
 import { calc0DTE } from '../engine/calc0dte';
 import { calc45DTE } from '../engine/calc45dte';
+import { scanCalcInputs } from '../engine/scanInputs';
 import { computeTrend } from '../engine/trend';
 import { tradingSession } from '../engine/session';
 
@@ -301,19 +302,9 @@ export function computeScan(mode, underlyings, data) {
     }
     if (!inp.price) return { underlying, error: m0._fetchError ? 'Bridge: ' + m0._fetchError : 'No price from the bridge', result: null, data: rowData };
     try {
-      const result = is0 ? calc0DTE({
-        ...inp, gamStrike: 0, bankroll: 3000, startBR: 3000, risk: 0, maxLoss: 300, win: 0, maxOpen: 450,
-        pop: 0, theta: 0, delta: 0, gamma: 0, hours: 6.5, underlying, overrideStrategy: null,
-      }) : calc45DTE({
-        price: inp.price, vix: inp.vix,
-        ivr: parseFloat(vol.ivr) || 0, iv: parseFloat(vol.iv) || 0, hv: parseFloat(vol.hv) || 0,
-        ivFront: parseFloat(vol.ivFront) || 0, ivBack: parseFloat(vol.ivBack) || 0, skew: parseFloat(vol.skew) || 0,
-        termBias: vol.termBias || '',          // no invented contango
-        dte: 45, pop: 0, win: 0, risk: 0, bankroll: 3000, startBR: 3000, maxLoss: 300, maxOpen: 450, bpr: 0,
-        theta: 0, vega: 0, delta: 0, underlying,
-        outlook: vol.outlook || 'neutral', trend: vol._trend || null, vixTermRatio: vol.vixTermRatio || null,
-        overrideStrategy: null,
-      });
+      // The same inputs the confidence pass re-runs with (engine/scanInputs.js).
+      const ci = scanCalcInputs(mode, underlying, rowData);
+      const result = is0 ? calc0DTE(ci) : calc45DTE(ci);
       return { underlying, result, data: rowData };
     } catch (e) {
       return { underlying, error: e.message, result: null, data: rowData };
