@@ -14,6 +14,8 @@ import { calibrate, outcomeOf } from './calibration.js';
 import { MOVE_COST_BANDS } from './calc0dte.js';
 import { STRATEGY_CASH_TYPE } from './data.js';
 import { learnSuggestions } from './learn.js';
+import { EDGE_SETUP_WEIGHT, EDGE_SIZING, blendEdge } from './edgeScore.js';
+import { EDGE_PASS_BELOW } from './edgeGate.js';
 
 /** A verdict's setup score (before pricing), or NaN when only a priced composite is on the row. */
 export function setupScoreOf(row) {
@@ -49,6 +51,103 @@ export function thresholdTest(outs, { candidates, allow, current }) {
 }
 
 const fmtR = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'R';
+
+// ── Edge score weighting (Dec 2026) ──
+// How much of the priced edge score should be setup and how much sizing, and which
+// sizing parts belong in it. Tested on verdicts that record their parts
+// (inputs.edgeParts on tickets, inputs.confidence.edge on autotrack scans).
+export const WEIGHT_N = 300;            // settled verdicts with parts
+export const WEIGHT_SESSIONS = 15;      // over at least this many sessions
+export const WEIGHT_BOOT = 500;         // session bootstrap resamples
+// Set on synthetic verdicts (400 over 20 sessions): with no signal a change is proposed
+// about 1 time in 80; with a clear one (R driven by EV per risk) 76 times in 80.
+export const WEIGHT_BOOT_SHARE = 0.95;  // the winner must beat today's weighting in 95% of resamples
+export const WEIGHT_MIN_GAIN = 0.10;    // and rank the latest third at least this much better
+const WEIGHTS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1];
+const VARIANTS = ['all', 'ev-kelly'];
+
+/** The setup score and five sizing parts a verdict recorded, or null. */
+export function edgePartsOf(row) {
+  const inp = (row && row.inputs) || {};
+  const p = inp.edgeParts || (inp.confidence && inp.confidence.edge) || null;
+  return p && Number.isFinite(Number(p.setup)) ? p : null;
+}
+
+function ranks(xs) {
+  const idx = xs.map((v, i) => i).sort((a, b) => xs[a] - xs[b]);
+  const out = new Array(xs.length);
+  for (let i = 0; i < idx.length;) {
+    let j = i;
+    while (j + 1 < idx.length && xs[idx[j + 1]] === xs[idx[i]]) j++;
+    for (let t = i; t <= j; t++) out[idx[t]] = (i + j) / 2;
+    i = j + 1;
+  }
+  return out;
+}
+/** Spearman rank correlation. */
+export function spearman(a, b) {
+  if (a.length < 3) return NaN;
+  const ra = ranks(a), rb = ranks(b);
+  const ma = ra.reduce((x, y) => x + y, 0) / ra.length, mb = rb.reduce((x, y) => x + y, 0) / rb.length;
+  let num = 0, da = 0, db = 0;
+  for (let i = 0; i < ra.length; i++) { num += (ra[i] - ma) * (rb[i] - mb); da += (ra[i] - ma) ** 2; db += (rb[i] - mb) ** 2; }
+  return da && db ? num / Math.sqrt(da * db) : NaN;
+}
+function rng(seed) { let x = seed >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
+
+const label = ({ w, variant }) => `${Math.round(w * 100)}% setup, ${Math.round((1 - w) * 100)}% sizing${variant === 'ev-kelly' ? ' (sizing from EV and Kelly only)' : ''}`;
+const fmtRho = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+
+/**
+ * Pick the weighting on the earlier two-thirds of sessions by how well it ranks R;
+ * check it on the latest third, in both halves, and across a session bootstrap; and
+ * learn a pass floor on the winning blend against today's floor (setup score ≥ 75).
+ */
+export function weightingTest(outs, { n = WEIGHT_N, sessions = WEIGHT_SESSIONS, boot = WEIGHT_BOOT, seed = 7 } = {}) {
+  const pool = outs.filter(o => edgePartsOf(o.row));
+  const days = [...new Set(pool.map(o => String(o.row.session_date)))].sort();
+  if (pool.length < n || days.length < sessions) return { ready: false, n: pool.length, sessions: days.length };
+  const cutDay = days[Math.floor(days.length * 2 / 3)];
+  const early = pool.filter(o => String(o.row.session_date) < cutDay), late = pool.filter(o => String(o.row.session_date) >= cutDay);
+  const cur = { w: EDGE_SETUP_WEIGHT, variant: EDGE_SIZING };
+  const sc = (set, c) => spearman(set.map(o => blendEdge(edgePartsOf(o.row), c.w, c.variant)), set.map(o => o.R));
+  const cands = VARIANTS.flatMap(variant => WEIGHTS.map(w => ({ w, variant })));
+  let best = cur, bestE = sc(early, cur);
+  for (const c of cands) { const v = sc(early, c); if (v > bestE + 1e-9) { best = c; bestE = v; } }
+  const res = { ready: true, n: pool.length, sessions: days.length, current: cur, best,
+    early: { best: bestE, current: sc(early, cur), n: early.length }, late: { best: sc(late, best), current: sc(late, cur), n: late.length } };
+  // Session bootstrap of the LATEST third only (the winner was picked on the earlier
+  // sessions, so resampling those would flatter it): how often it ranks better than today.
+  const lateDays = days.filter(d => d >= cutDay);
+  const byDay = new Map(lateDays.map(d => [d, late.filter(o => String(o.row.session_date) === d)]));
+  const rand = rng(seed);
+  let wins = 0;
+  for (let b = 0; b < boot; b++) {
+    const smp = [];
+    for (let i = 0; i < lateDays.length; i++) smp.push(...byDay.get(lateDays[Math.floor(rand() * lateDays.length)]));
+    if (sc(smp, best) > sc(smp, cur)) wins++;
+  }
+  res.bootShare = boot ? wins / boot : 0;
+  res.same = best.w === cur.w && best.variant === cur.variant;
+  res.holds = !res.same && res.late.best - res.late.current >= WEIGHT_MIN_GAIN && res.early.best > res.early.current && res.bootShare >= WEIGHT_BOOT_SHARE;
+  // Pass floor on the winning blend, chosen on the earlier sessions by total R, checked on the latest third.
+  const blendOf = (o, c) => blendEdge(edgePartsOf(o.row), c.w, c.variant);
+  const today = o => Number(edgePartsOf(o.row).setup) >= EDGE_PASS_BELOW;
+  const tot = list => list.reduce((a, o) => a + o.R, 0);
+  let floor = null;
+  for (const t of [0, 30, 40, 45, 50, 55, 60, 65, 70, 75, 80]) {
+    const k = early.filter(o => blendOf(o, best) >= t);
+    if (k.length < MIN_SIDE) continue;
+    if (!floor || tot(k) > floor.trainR + 1e-9) floor = { t, trainR: tot(k) };
+  }
+  if (floor) {
+    const nw = late.filter(o => blendOf(o, best) >= floor.t), od = late.filter(today);
+    res.floor = { t: floor.t, late: { n: nw.length, R: tot(nw) }, today: { n: od.length, R: tot(od) } };
+    res.floor.better = nw.length >= MIN_SIDE && res.floor.late.R > res.floor.today.R;
+  }
+  return res;
+}
+
 
 export function suggestions(rows, { outcome = 'managed' } = {}) {
   const out = [], waiting = [];
@@ -154,6 +253,22 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
       title: `Pass on setups scoring under ${t.best} (setup score, before pricing)`,
       evidence: `On the latest third, setups at ${t.best}+ made ${fmtR(t.test.best.R)} total (${t.test.best.n}) against ${fmtR(t.test.current.R)} for all of them (${t.test.current.n}).` });
   } else waiting.push({ what: 'Minimum setup score', n: scored.length });
+
+  // 3b. Edge score weighting: setup vs sizing, and which sizing parts (Dec 2026).
+  const wt = weightingTest(settled);
+  if (!wt.ready) waiting.push({ what: `Edge score weighting (${wt.sessions}/${WEIGHT_SESSIONS} sessions)`, n: wt.n, need: WEIGHT_N });
+  else {
+    const ev = `Ranking settled verdicts by result (rank correlation, ${wt.n} verdicts over ${wt.sessions} sessions): `
+      + `latest third ${fmtRho(wt.late.best)} against ${fmtRho(wt.late.current)} today; earlier sessions ${fmtRho(wt.early.best)} against ${fmtRho(wt.early.current)}; `
+      + `better than today in ${Math.round(wt.bootShare * 100)}% of ${WEIGHT_BOOT} resamples of the latest sessions.`;
+    const fl = wt.floor ? ` Pass floor on the new blend: under ${wt.floor.t} — on the latest third the trades it keeps made ${fmtR(wt.floor.late.R)} (${wt.floor.late.n}) against ${fmtR(wt.floor.today.R)} (${wt.floor.today.n}) for today's floor (setup score ${EDGE_PASS_BELOW}+).` : '';
+    if (wt.holds) out.push({ id: 'edge-weight', tone: 'change',
+      title: `Edge score: ${label(wt.best)}` + (wt.floor && wt.floor.better ? `; pass under ${wt.floor.t} on it` : ''),
+      evidence: ev + fl + (wt.floor && !wt.floor.better ? ' The pass floor stays on the setup score.' : '') });
+    else out.push({ id: 'edge-weight', tone: 'keep', title: `Keep the edge score at ${label(wt.current)}`,
+      evidence: wt.same ? `No other weighting ranked results better on the earlier sessions (${wt.n} verdicts, ${wt.sessions} sessions).`
+        : `The best on the earlier sessions, ${label(wt.best)}, did not hold up: ` + ev });
+  }
 
   // 4. A minimum IV rank for selling premium (Oct 2026).
   //
