@@ -17,7 +17,8 @@ import { daysBetween, nyToday, addDays, nearestExpiry, fridayNear, nearestStrike
 import { groupIntoStructures, legPerShare } from './structures.js';
 import { earningsBetween } from './earnings.js';
 import { comboLegsOf, orderLegsSigned, legKeyOfContract } from './orderLegs.js';
-import { buildStage, whatIfSummary, excessAfter, heldCheck } from './stageOrder.js';
+import { amendCheck } from './orderEdit.js';
+import { buildStage, whatIfSummary, excessAfter, heldCheck, comboTick } from './stageOrder.js';
 import { completedRecord, isFilled, withLegs } from './completedOrders.js';
 import { SUMMARY_TAGS, foldSummary } from './accountSummary.js';
 import { execRecord, mergeJournal, withCommission, pruneJournal, journalFills } from './execJournal.js';
@@ -2254,6 +2255,69 @@ async function resolveCombo(u, plan, legs) {
   const legConIds = (legs || []).map(l => conByKey[`${String(l.expiry)}|${Number(l.strike)}|${String(l.right).toUpperCase()[0]}`] || null);
   return { bag: { symbol: u, secType: SecType.BAG, currency: 'USD', exchange: 'SMART', comboLegs }, legConIds };
 }
+
+// ── Cancel / amend a working order from the app (Dec 2026) ──
+// Rule: opening orders are staged untransmitted; cancels, and amendments to working
+// closing orders, are sent on an explicit confirm in the app. Only this bridge's own
+// orders (client id CLIENT_ID) can be changed — TWS allows nothing else.
+function bookOrder(id) { return (book.snapshot().orders || []).find(o => Number(o.orderId) === Number(id)) || null; }
+function waitOrder(id, test, ms = 5000) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (done) return; done = true; ib.removeListener(EventName.orderStatus, onSt); ib.removeListener(EventName.openOrder, onOpen); ib.removeListener(EventName.error, onErr); resolve(v); };
+    const onSt = (oid, status) => { if (Number(oid) === Number(id) && test({ status })) finish({ status }); };
+    const onOpen = (oid, c, o, st) => { if (Number(oid) === Number(id) && test({ order: o, status: st && st.status })) finish({ order: o, status: st && st.status }); };
+    const onErr = (err, code, reqId) => { if (Number(reqId) === Number(id) && !(code >= 2100 && code < 2200) && code !== 202) finish({ error: `${code}: ${(err && err.message) || err}` }); };
+    ib.on(EventName.orderStatus, onSt); ib.on(EventName.openOrder, onOpen); ib.on(EventName.error, onErr);
+    setTimeout(() => finish({ timeout: true }), ms);
+  });
+}
+
+app.post('/api/cancel-order', async (req, res) => {
+  try {
+    await connectTWS();
+    if (!connected) return res.status(503).json({ error: 'Not connected to TWS' });
+    const id = Number((req.body || {}).orderId);
+    const o = bookOrder(id);
+    if (!o) return res.status(404).json({ error: 'No such order in TWS' });
+    if (Number(o.clientId) !== Number(CLIENT_ID)) return res.status(400).json({ error: 'This order was placed outside the app — cancel it in TWS' });
+    if (req.body.account && o.account && String(req.body.account) !== String(o.account)) return res.status(400).json({ error: `Order ${id} is in ${o.account}, not ${req.body.account}` });
+    const wait = waitOrder(id, x => /^(Cancelled|ApiCancelled)$/.test(x.status || ''));
+    ib.cancelOrder(id);
+    const r = await wait;
+    console.log(`[BRIDGE] cancel order ${id} (${(o.ref || '').trim()}) → ${r.status || r.error || 'no answer in 5 s'}`);
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.json({ ok: !!r.status, status: r.status || 'sent — TWS has not confirmed yet', orderId: id });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/amend-order', async (req, res) => {
+  try {
+    await connectTWS();
+    if (!connected) return res.status(503).json({ error: 'Not connected to TWS' });
+    const b = req.body || {};
+    const id = Number(b.orderId);
+    const o = bookOrder(id);
+    if (!o) return res.status(404).json({ error: 'No such order in TWS' });
+    if (b.account && o.account && String(b.account) !== String(o.account)) return res.status(400).json({ error: `Order ${id} is in ${o.account}, not ${b.account}` });
+    const change = {};
+    if (b.lmtPrice != null) change.lmtPrice = Number(b.lmtPrice);
+    if (b.totalQuantity != null) change.totalQuantity = Number(b.totalQuantity);
+    const chk = amendCheck({ order: o, raw: orderRaw.get(id), positions: book.snapshot().positions, change, clientId: CLIENT_ID,
+      tick: comboTick(o.symbol), bounds: b.bounds || {}, intent: b.intent || 'close' });
+    if (chk.error) return res.status(400).json({ error: chk.error });
+    const { contract } = orderRaw.get(id);
+    const next = { ...chk.next, orderId: id };
+    delete next.whatIf;
+    const wait = waitOrder(id, x => x.order && (change.lmtPrice == null || Math.abs(Number(x.order.lmtPrice) - change.lmtPrice) < 1e-6)
+      && (change.totalQuantity == null || Number(x.order.totalQuantity) === change.totalQuantity));
+    ib.placeOrder(id, contract, next);
+    const r = await wait;
+    console.log(`[BRIDGE] amend order ${id} ${JSON.stringify(change)} transmit=${chk.transmit} → ${r.error || (r.timeout ? 'no answer in 5 s' : 'ok')}`);
+    if (r.error) return res.status(400).json({ error: r.error });
+    res.json({ ok: !r.timeout, transmitted: chk.transmit, orderId: id, change, note: r.timeout ? 'sent — TWS has not confirmed yet' : '' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 
 // POST /api/what-if — same body as /api/stage-order (targets ignored). Asks TWS what
 // the ENTRY would do to margin and what it would cost, without placing anything:
