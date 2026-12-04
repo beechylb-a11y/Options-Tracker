@@ -1,0 +1,133 @@
+// A ticket's profit target in TWS: its status, and Amend / Cancel behind a one-tap
+// confirm sheet (Dec 2026). Rule: opening orders are staged untransmitted; cancels,
+// and amendments to working closing orders, are sent on an explicit confirm in the app.
+// Only orders the bridge placed can be changed; anything typed in TWS is flag-only.
+import React, { useState } from 'react';
+import { useLiveOrders, useLivePositions, useLiveConnection } from '../live/useLive';
+import { targetStatus, strayOrders } from '../engine/orderMatch';
+import { api } from '../utils/api';
+
+const C = { green: 'var(--c-3fb950)', red: 'var(--c-f85149)', amber: 'var(--c-e3b341)', blue: 'var(--c-58a6ff)', grey: 'var(--c-8b949e)', text: 'var(--c-e6edf3)', line: 'var(--c-30363d)', bg: 'var(--c-0d1117)' };
+const STATUS = {
+  none: ['no target in TWS', C.grey], staged: ['staged — transmit in TWS', C.blue], working: ['working', C.green],
+  'wrong-size': ['wrong size', C.amber], 'wrong-price': ['wrong price', C.amber], 'legs-not-held': ['legs not held', C.red],
+};
+const f2 = x => (Number.isFinite(Number(x)) ? Math.abs(Number(x)).toFixed(2) : '—');
+const isPaper = acct => /^DU/i.test(String(acct || ''));
+
+/** `2026-12-05 10:31` in New York time. */
+export function etStamp(d = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+    .formatToParts(d).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour === '24' ? '00' : p.hour}:${p.minute}`;
+}
+
+/** The Notes line a change leaves on the ticket. */
+export function noteLine(orderId, fix, order, d = new Date()) {
+  if (fix.kind === 'cancel') return `TWS order ${orderId} cancelled ${etStamp(d)} ET`;
+  const old = fix.field === 'lmtPrice' ? f2(order.lmtPrice) : String(order.totalQty);
+  const to = fix.field === 'lmtPrice' ? f2(fix.to) : String(fix.to);
+  return `TWS order ${orderId} amended ${fix.field} ${old} → ${to} ${etStamp(d)} ET`;
+}
+
+function orderText(o) {
+  const exps = [...new Set((o.legs || []).map(l => String(l.key).split('|')[0]))].map(y => `${+y.slice(6, 8)}/${+y.slice(4, 6)}`).join('+');
+  const ks = [...new Set((o.legs || []).map(l => Number(String(l.key).split('|')[1])))].sort((a, b) => a - b).join('/');
+  return `${o.action || ''} ${o.totalQty || ''} ${o.symbol || ''} ${exps} ${ks} @ ${f2(o.lmtPrice)} ${o.tif || ''}`.replace(/\s+/g, ' ').trim();
+}
+
+/** One order: status pill, buttons, and the confirm sheet. */
+export function OrderRow({ status, order, fix, mine, bounds, onLogged }) {
+  const [sheet, setSheet] = useState(null);   // the fix being confirmed
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [label, col] = STATUS[status] || STATUS.none;
+  let bridgeUrl = '';
+  try { bridgeUrl = (localStorage.getItem('bridgeUrl') || '').replace(/\/+$/, ''); } catch (e) { /* private mode */ }
+
+  async function confirm() {
+    const f = sheet;
+    setBusy(true); setMsg(null);
+    try {
+      const route = f.kind === 'cancel' ? 'cancel-order' : 'amend-order';
+      const body = { orderId: order.orderId, account: order.account };
+      if (f.kind === 'amend') Object.assign(body, { [f.field]: f.to, intent: 'close', bounds });
+      const r = await fetch(`${bridgeUrl}/api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.error) throw new Error(j.error || `bridge said ${r.status}`);
+      const line = noteLine(order.orderId, f, order);
+      if (onLogged) await onLogged(line);
+      setMsg({ ok: true, text: f.kind === 'cancel' ? (j.status || 'cancelled') : (j.transmitted ? 'amended in TWS' : 'amended — staged, transmit in TWS') });
+      setSheet(null);
+    } catch (e) {
+      setMsg({ ok: false, text: e.message });
+    }
+    setBusy(false);
+  }
+
+  const btn = (tone) => ({ padding: '3px 11px', borderRadius: 999, border: `1.5px solid ${tone}`, color: tone, fontSize: 12, fontWeight: 600, background: 'transparent' });
+  return (
+    <div data-testid="order-row" style={{ padding: '6px 0', borderBottom: `1px solid ${C.line}` }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <span data-testid="order-status" style={{ fontSize: 11, fontWeight: 700, borderRadius: 999, padding: '2px 9px', color: col, border: `1px solid ${col}` }}>{label}</span>
+        {order && <span className="mono" style={{ fontSize: 12.5, color: C.text }}>{orderText(order)}</span>}
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+          {order && mine && fix && fix.kind === 'amend' && <button data-testid="order-amend" style={btn(C.blue)} onClick={() => setSheet(fix)}>Amend</button>}
+          {order && mine && <button data-testid="order-cancel" style={btn(C.red)} onClick={() => setSheet({ kind: 'cancel' })}>Cancel</button>}
+        </span>
+      </div>
+      {order && !mine && <div style={{ fontSize: 11.5, color: C.grey, marginTop: 3 }}>placed outside the app — change it in TWS</div>}
+      {msg && <div style={{ fontSize: 12, marginTop: 4, color: msg.ok ? C.green : C.red }}>{msg.text}</div>}
+      {sheet && (
+        <div data-testid="order-sheet" style={{ marginTop: 8, padding: 12, borderRadius: 12, border: `1px solid ${C.line}`, background: C.bg }}>
+          <div style={{ fontSize: 18, fontWeight: 800, color: isPaper(order.account) ? C.blue : C.red }}>
+            {order.account || 'account ?'} · {isPaper(order.account) ? 'PAPER' : 'LIVE'}</div>
+          <div className="mono" style={{ fontSize: 13, color: C.text, marginTop: 6 }}>
+            {sheet.kind === 'cancel' ? `Cancel order ${order.orderId}: ${orderText(order)}`
+              : `${orderText(order)} — ${sheet.field === 'lmtPrice' ? 'price' : 'size'} ${sheet.field === 'lmtPrice' ? f2(order.lmtPrice) : order.totalQty} → ${sheet.field === 'lmtPrice' ? f2(sheet.to) : sheet.to}`}
+          </div>
+          <div style={{ fontSize: 11.5, color: C.grey, marginTop: 4 }}>
+            {sheet.kind === 'cancel' ? 'Cancels in TWS at once.' : order.staged ? 'Re-staged in TWS — you transmit it there.' : 'Sent to TWS at once.'}</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button data-testid="order-confirm" disabled={busy} onClick={confirm} style={{ ...btn(sheet.kind === 'cancel' ? C.red : C.blue), padding: '6px 16px' }}>{busy ? 'Sending…' : 'Confirm'}</button>
+            <button data-testid="order-back" disabled={busy} onClick={() => setSheet(null)} style={{ ...btn(C.grey), padding: '6px 16px' }}>Back</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function useOrderEnv() {
+  const orders = useLiveOrders();
+  const positions = useLivePositions();
+  const { status } = useLiveConnection();
+  return { orders, positions, clientId: status && status.clientId != null ? status.clientId : null };
+}
+
+/**
+ * The ticket's profit target in TWS.
+ * @param ticket { ref, account, underlying, legs:[{key, qty}], qtyOpen, isCredit, targetPrice, tick, entry, width }
+ * @param notes, rowIndex  the ticket's Notes and row, for the line a change leaves
+ */
+export default function OrderActions({ ticket, notes = '', rowIndex }) {
+  const env = useOrderEnv();
+  const r = targetStatus(ticket, env);
+  const bounds = { side: ticket.isCredit ? 'credit' : 'debit', entry: ticket.entry, width: ticket.width };
+  const onLogged = rowIndex != null ? line => api.updateTicketNotes(rowIndex, notes ? `${notes}\n${line}` : line) : null;
+  return <OrderRow status={r.status} order={r.order} fix={r.fix} mine={r.mine} bounds={bounds} onLogged={onLogged} />;
+}
+
+/** Orders that would close legs nobody holds — Cancel only. `onlyKeys` limits them to some legs. */
+export function StrayOrders({ tickets, onlyKeys = null, notes = '', rowIndex }) {
+  const env = useOrderEnv();
+  let strays = strayOrders(tickets, env);
+  if (onlyKeys) strays = strays.filter(s => s.order.legs.some(l => onlyKeys.includes(l.key)));
+  if (!strays.length) return null;
+  const onLogged = rowIndex != null ? line => api.updateTicketNotes(rowIndex, notes ? `${notes}\n${line}` : line) : null;
+  return (
+    <div data-testid="stray-orders">
+      {strays.map(s => <OrderRow key={s.order.orderId} status="legs-not-held" order={s.order} fix={s.fix} mine={s.mine} onLogged={onLogged} />)}
+    </div>
+  );
+}

@@ -3004,7 +3004,7 @@ function liveOnConnect() {
     if (whatIfIds.has(orderId)) return;   // a preview, never a working order
     book.setOrder(orderId, { status, filled: Number(filled) || 0, remaining: Number(remaining) || 0, avgFillPrice: Number(avgFillPrice) || 0 });
   });
-  book.setStatus({ connected: true, farmOk: true, positionsReady: false, app: session.app, mode: session.mode, accounts: session.accounts });
+  book.setStatus({ connected: true, farmOk: true, positionsReady: false, app: session.app, mode: session.mode, accounts: session.accounts, clientId: CLIENT_ID });
   for (const k of book.keys()) liveSubscribe(k);
   try { ib.reqPositions(); } catch (e) { console.log('[BRIDGE] live reqPositions failed', e.message); }
   try { ib.reqAllOpenOrders(); } catch (e) {}
@@ -3043,7 +3043,7 @@ setInterval(() => {
 }, 5000);
 setInterval(() => { if (connected && ib) { try { ib.reqAllOpenOrders(); } catch (e) {} } }, 15000);
 // Accounts arrive just after connect; keep the status the app sees in step.
-setInterval(() => { if (connected) book.setStatus({ connected: true, app: session.app, mode: session.mode, accounts: session.accounts }); }, 30000);
+setInterval(() => { if (connected) book.setStatus({ connected: true, app: session.app, mode: session.mode, accounts: session.accounts, clientId: CLIENT_ID }); }, 30000);
 
 function liveOut(snap) { return { ...snap, session: { connected, app: session.app, mode: session.mode, accounts: session.accounts, port: session.port } }; }
 
