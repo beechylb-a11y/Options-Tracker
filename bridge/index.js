@@ -17,7 +17,7 @@ import { daysBetween, nyToday, addDays, nearestExpiry, fridayNear, nearestStrike
 import { groupIntoStructures, legPerShare } from './structures.js';
 import { earningsBetween } from './earnings.js';
 import { comboLegsOf, orderLegsSigned, legKeyOfContract } from './orderLegs.js';
-import { buildStage, whatIfSummary, excessAfter } from './stageOrder.js';
+import { buildStage, whatIfSummary, excessAfter, heldCheck } from './stageOrder.js';
 import { completedRecord, isFilled, withLegs } from './completedOrders.js';
 import { SUMMARY_TAGS, foldSummary } from './accountSummary.js';
 import { execRecord, mergeJournal, withCommission, pruneJournal, journalFills } from './execJournal.js';
@@ -2325,6 +2325,13 @@ app.post('/api/stage-order', async (req, res) => {
     if (plan.error) return res.status(400).json({ error: plan.error });
     if (p.account && session.accounts.length && !session.accounts.includes(String(p.account))) {
       return res.status(400).json({ error: `Account ${p.account} is not in this TWS login (${session.accounts.join(', ')})` });
+    }
+    // A stand-alone target closes a position: refuse it unless that account holds the legs
+    // (a closing order on legs not held would open a position). (Dec 2026)
+    if (p.kind === 'target') {
+      const acct = p.account || session.accounts[0] || '';
+      const why = heldCheck(p.legs, book.snapshot().positions, acct, Math.round(Number(p.lots)) || 1);
+      if (why) return res.status(400).json({ error: why });
     }
     const resolved = await resolveCombo(u, plan, p.legs);
     if (resolved.error) return res.status(400).json({ error: resolved.error });

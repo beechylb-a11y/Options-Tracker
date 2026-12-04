@@ -87,7 +87,55 @@ const round2 = x => Math.round(x * 100) / 100;
  * @returns { error } | { comboLegs, parent, children, summary, entryTif (label), cancelAt (ms | null) }
  *          comboLegs carry `legKey` for index.js to swap in the conId.
  */
+const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const expLabel = y => `${+String(y).slice(6, 8)} ${MON3[+String(y).slice(4, 6) - 1]}`;
+
+/**
+ * Is the position held, in this account, for `lots` closing contracts? (Dec 2026)
+ * @param legs      the position per lot [{ strike, right, qty (short −), expiry }]
+ * @param positions live book positions [{ account, key, qty }]
+ * @returns null when held, else the reason
+ */
+export function heldCheck(legs, positions, account, lots) {
+  const n = Math.min(...(legs || []).map(l => {
+    const key = `${String(l.expiry)}|${Number(l.strike)}|${String(l.right).toUpperCase()[0]}`;
+    const pos = (positions || []).filter(x => String(x.account) === String(account) && x.key === key).reduce((a, x) => a + Number(x.qty || 0), 0);
+    const per = Number(l.qty);
+    return per && Math.sign(pos) === Math.sign(per) ? Math.floor(Math.abs(pos) / Math.abs(per)) : 0;
+  }));
+  return n >= lots ? null : `Only ${Math.max(0, n)} held on these legs in ${account}`;
+}
+
 export function buildStage(p) {
+  const kind = p && (p.kind === 'roll' || p.kind === 'target') ? p.kind : 'entry';
+  if (kind === 'roll') {
+    const legs = Array.isArray(p.legs) ? p.legs : [];
+    if (legs.length > 4) return { error: 'TWS combos take up to 4 legs — roll each side, or key it by hand' };
+    if (!(Number(p.entry) > 0)) return { error: 'Even roll — set a limit of at least one tick' };
+    const plan = buildStage({ ...p, kind: 'entry', targets: [], entryTif: 'DAY' });
+    if (plan.error) return plan;
+    const exps = [...new Set(legs.map(l => String(l.expiry)))].sort();
+    const ks = [...new Set(legs.map(l => Number(l.strike)))].sort((a, b) => a - b).join('/');
+    plan.summary = [`ROLL ${String(p.underlying || '').toUpperCase()} ${exps.map(expLabel).join('→')} ${ks}: ${plan.parent.action} ${plan.parent.totalQuantity} @ ${plan.parent.lmtPrice.toFixed(2)} ${p.side === 'credit' ? 'cr' : 'db'} DAY`];
+    return plan;
+  }
+  if (kind === 'target') {
+    // A closing order alone: the same combo the position was opened as, traded the other way.
+    const price = Number(p.price);
+    if (!(price > 0)) return { error: 'No target price' };
+    const credit = p.side === 'credit';
+    if (Number(p.entry) > 0 && (credit ? price >= Number(p.entry) : price <= Number(p.entry))) {
+      return { error: credit ? 'A credit trade’s profit target must cost less than the credit taken in' : 'A debit trade’s profit target must sell for more than it cost' };
+    }
+    const plan = buildStage({ ...p, kind: 'entry', entry: Number(p.entry) > 0 ? Number(p.entry) : (credit ? price * 2 + 1 : price / 2), targets: [] });
+    if (plan.error) return plan;
+    const px = roundToTick(price, comboTick(p.underlying), credit ? 'down' : 'up');
+    const parent = { ...plan.parent, action: credit ? 'BUY' : 'SELL', lmtPrice: round2(px), tif: 'GTC' };
+    const exps = [...new Set((p.legs || []).map(l => String(l.expiry)))].sort();
+    const ks = (p.legs || []).map(l => Number(l.strike)).sort((a, b) => a - b).join('/');
+    return { ...plan, parent, children: [], cancelAt: null, entryTif: 'GTC',
+      summary: [`${parent.action} ${parent.totalQuantity} ${String(p.underlying || '').toUpperCase()} ${ks} ${exps.map(expLabel).join('/')} @ ${px.toFixed(2)} (profit target) GTC`] };
+  }
   const legs = Array.isArray(p && p.legs) ? p.legs : [];
   if (legs.length < 2 || legs.length > 4) return { error: 'Staging takes a 2–4 leg combo' };
   const lots = Math.round(Number(p.lots));
