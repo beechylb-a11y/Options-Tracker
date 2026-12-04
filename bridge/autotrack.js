@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { DEFAULT_SLOTS, parseSlots, etNow, dueSlots, scanNames, pickAccount, rowsToMark, contractsOf, chunk, tapeBand,
+import { DEFAULT_SLOTS, parseSlots, etNow, dueSlots, marketState, missedReason, scanNames, pickAccount, rowsToMark, contractsOf, chunk, tapeBand,
   OPEN_MIN, BELL_MIN, TAPE_EVERY_MIN, withDeadline, TICK_DEADLINE_MS } from './autotrack/plan.js';
 import { createStore } from './autotrack/store.js';
 import { appendTape } from './autotrack/tape.js';
@@ -77,20 +77,21 @@ const store = createStore(db);
 
 // ── state: which slots ran today (survives a restart) ──
 function loadState(ymd) {
-  try { const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); if (s.ymd === ymd) return { ymd, done: new Set(s.done || []), eod: !!s.eod }; } catch { /* first run */ }
-  return { ymd, done: new Set(), eod: false };
+  try { const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); if (s.ymd === ymd) return { ymd, done: new Set(s.done || []), eod: !!s.eod, down: s.down || null }; } catch { /* first run */ }
+  return { ymd, done: new Set(), eod: false, down: null };
 }
 function saveState(st) {
-  try { fs.writeFileSync(STATE_FILE, JSON.stringify({ ymd: st.ymd, done: [...st.done], eod: st.eod })); } catch (e) { log('state not saved:', e.message); }
+  try { fs.writeFileSync(STATE_FILE, JSON.stringify({ ymd: st.ymd, done: [...st.done], eod: st.eod, down: st.down || null })); } catch (e) { log('state not saved:', e.message); }
 }
 
-/** Is the market actually trading? SPX's live line ticked in the last 10 minutes (catches holidays and a dead data feed). */
-async function marketLive() {
-  try {
-    const live = await bridge('/api/live', { ms: 10000 });
-    const q = live.quotes && live.quotes.SPX;
-    return !!(live.session && live.session.connected && q && q.ts && Date.now() - q.ts < 10 * 60000);
-  } catch { return false; }
+/** Is the market actually trading (SPX's live line ticked in the last 10 minutes), and if not, why. */
+async function marketCheck() {
+  let live, health;
+  try { live = await bridge('/api/live', { ms: 10000 }); } catch (e) { return marketState({ error: e.message }); }
+  if (!(live.quotes && live.quotes.SPX && live.session && live.session.connected && Date.now() - (live.quotes.SPX.ts || 0) < 10 * 60000)) {
+    try { health = await bridge('/api/health', { ms: 10000 }); } catch { health = null; }
+  }
+  return marketState({ live, health });
 }
 
 async function context() {
@@ -228,9 +229,30 @@ async function minute() {
   if (process.env.AUTOTRACK_OFF === '1' || !et.weekday) return;
   if (et.min >= OPEN_MIN && et.min < BELL_MIN) {
     const { due, missed } = dueSlots(SLOTS, state.done, et);
-    for (const m of missed) { state.done.add(`${m.mode}@${m.slot}`); log(`slot ${m.mode} ${m.slot} missed (Mac asleep or bridge down then) — not run late`); }
+    for (const m of missed) {
+      state.done.add(`${m.mode}@${m.slot}`);
+      const why = missedReason(state.down);
+      log(`slot ${m.mode} ${m.slot} missed — ${why} — not run late`);
+      store.logRun({ kind: `missed-${m.mode}`, slot: m.slot, ok: false, error: why }).catch(() => {});
+    }
     if (due.length || !busyTick) {
-      if (!(await marketLive())) { if (et.min % 15 === 0) log('SPX not ticking — holiday, TWS logged out or data down; nothing recorded'); saveState(state); return; }
+      const mk = await marketCheck();
+      if (!mk.live) {
+        // Name the cause (Dec 2026): log and record it when it starts or changes, then every 15 minutes.
+        const fresh = !state.down || state.down.code !== mk.code;
+        if (fresh) state.down = { code: mk.code, text: mk.text, since: et.hhmm };
+        else state.down.text = mk.text;
+        if (fresh || et.min % 15 === 0) {
+          log(`no market data${fresh ? '' : ` since ${state.down.since} ET`} — ${mk.text}; nothing recorded`);
+          store.logRun({ kind: 'no-data', slot: et.hhmm, ok: false, error: `${mk.code}: ${mk.text} (since ${state.down.since} ET)` }).catch(() => {});
+        }
+        saveState(state); return;
+      }
+      if (state.down) {
+        log(`market data back at ${et.hhmm} ET after ${state.down.since} — it was: ${state.down.text}`);
+        store.logRun({ kind: 'data-back', slot: et.hhmm, ok: true, error: `was ${state.down.code}: ${state.down.text} (since ${state.down.since} ET)` }).catch(() => {});
+        state.down = null;
+      }
     }
     for (const d of due) { state.done.add(`${d.mode}@${d.slot}`); queue.push(d); }
     saveState(state);
@@ -263,7 +285,7 @@ async function check() {
   try { const ctx = await context(); Object.assign(out, { connected: ctx.health.connected, mode: ctx.health.mode, twsAccounts: ctx.health.accounts, account: ctx.account || '(none — set AUTOTRACK_ACCOUNT or link the TWS account in Settings)', names: ctx.names }); }
   catch (e) { out.error = e.message; }
   try { out.trackColumns = await store.canTrack(); } catch (e) { out.dbError = e.message; }
-  out.marketLive = await marketLive();
+  out.market = await marketCheck();
   console.log(JSON.stringify(out, null, 2));
 }
 
