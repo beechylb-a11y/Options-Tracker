@@ -1,3 +1,4 @@
+import { compositeScoreOf, edgeParts } from '../engine/edgeScore';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import ProfitTaker from './ProfitTaker';
 import { VerdictTitle, EdgeRow, MoreMenu, METRIC, fmtYmd } from './EngineVisual';
@@ -82,21 +83,7 @@ const agoOf = (ts, now) => {
 // to the old "$200 = perfect" anchor when no risk base exists. Pure function of
 // a calc result so the structure-comparison table scores alternative strategies
 // with EXACTLY the formula the banner uses.
-function compositeScoreOf(res) {
-  const setupNorm = res.setupScore || 0;
-  if (res.missingSize) return setupNorm; // only setup quality when no sizing entered
-  const kellyNorm = Math.min(100, ((res.adjustedKelly || 0) / 0.25) * 100); // 25% = perfect
-  const volNorm = Math.min(100, (res.volFactor || 0) * 100); // 1.0 = perfect
-  const sharpeNorm = Math.min(100, (res.sharpeFactor || 0) * 100); // 1.0 = perfect
-  const popNorm = Math.min(100, ((res.popMargin || 0) / 2.0) * 100); // 2.0x = perfect
-  const evRiskBase = res.evBasis?.maxLoss || 0;
-  const evPerRisk = evRiskBase > 0 ? (res.ev || 0) / evRiskBase : 0;
-  const evNorm = evRiskBase > 0
-    ? Math.max(0, Math.min(100, 40 + (evPerRisk / 0.08) * 60))
-    : (res.ev > 0 ? Math.min(100, (res.ev / 200) * 100) : 0); // fallback: old anchor
-  const sizingAvg = (kellyNorm + volNorm + sharpeNorm + popNorm + evNorm) / 5;
-  return Math.round(setupNorm * 0.40 + sizingAvg * 0.60);
-}
+// compositeScoreOf, the formula, now lives in engine/edgeScore.js with its parts (Dec 2026).
 
 // Seed a fresh input bag from a multi-scan row. Only the market fields the scan
 // actually resolved are taken; sizing and defaults are left as they are.
@@ -1775,6 +1762,8 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
     // floor's suggestion tests tickets on the same scale as scans (Dec 2026).
     v.inputs.setupScore = Number.isFinite(Number(r.setupScore)) ? Number(r.setupScore) : null;
     v.inputs.scoreKind = r.missingSize ? 'setupScore' : 'composite';
+    // The five sizing parts and the setup score, so other weightings can be tested.
+    v.inputs.edgeParts = edgeParts(r);
     v.inputs.confidence = r.tradeConfidence != null ? { score: r.tradeConfidence, tier: r.confidenceTier || null, basis: 'ticket' } : null;
     v.sig = shadowSig({ sessionDate: v.sessionDate, engine: v.engine, underlying: v.underlying, strategy, legs, expiry, account: v.account });
     return v;

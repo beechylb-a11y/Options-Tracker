@@ -17,6 +17,7 @@ import { calc0DTE } from './calc0dte.js';
 import { calc45DTE } from './calc45dte.js';
 import { valueAtExpiry } from './shadow.js';
 import { scanCalcInputs } from './scanInputs.js';
+import { edgeParts, compositeScoreOf } from './edgeScore.js';
 
 /** Max profit and max loss per contract at this net (per share, + credit / − debit); null if unbounded. */
 export function winRiskOf(legs, net) {
@@ -85,5 +86,8 @@ export function scanConfidence({ mode, item, legs, net, strategy, dte = 45, quot
     ev: Number.isFinite(r.ev) ? Math.round(r.ev) : null,
     pop: Math.round(pop * 1000) / 1000, win: wr.win, risk: wr.risk,
     basis: quoted ? 'scan-quote' : 'scan-model',
+    // The priced edge score and its parts, the same as a ticket's (Dec 2026), so the
+    // weighting test has autotrack's verdicts as well as logged tickets.
+    composite: compositeScoreOf(r), edge: edgeParts(r),
   };
 }
