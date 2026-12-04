@@ -20,3 +20,4 @@ data/thetadata/
 # Autotrack (bridge/autotrack.js): today's slot state and the chain tape
 bridge/.autotrack-state.json
 data/tape/
+.superpowers/

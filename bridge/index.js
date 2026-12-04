@@ -16,6 +16,7 @@ import { daysBetween, nyToday, addDays, nearestExpiry, fridayNear, nearestStrike
   interpAtDelta, termBiasFromIV, ivRankStats, realisedVol, avgIV, resolveSpot, nearestMonthly, nearestListed, histTtl, HIST_TTL_MS } from './volSurface.js';
 import { groupIntoStructures, legPerShare } from './structures.js';
 import { earningsBetween } from './earnings.js';
+import { comboLegsOf, orderLegsSigned, legKeyOfContract } from './orderLegs.js';
 import { buildStage, whatIfSummary, excessAfter } from './stageOrder.js';
 import { completedRecord, isFilled, withLegs } from './completedOrders.js';
 import { SUMMARY_TAGS, foldSummary } from './accountSummary.js';
@@ -2916,10 +2917,17 @@ function liveOnConnect() {
   ib.on(EventName.positionEnd, () => { livePositionsReady = true; book.setStatus({ positionsReady: true }); });
   ib.on(EventName.openOrder, (orderId, contract, order, state) => {
     if (order && order.whatIf) return;   // a what-if preview is not an order
+    // Kept whole so an amend can re-place the same order (Dec 2026).
+    orderRaw.set(orderId, { contract, order });
     book.setOrder(orderId, { symbol: contract && contract.symbol, secType: contract && contract.secType,
       action: order && order.action, totalQty: order && order.totalQuantity, lmtPrice: order && order.lmtPrice,
       orderType: order && order.orderType, tif: order && order.tif, ref: (order && order.orderRef) || '',
-      parentId: (order && order.parentId) || 0, status: state && state.status ? state.status : undefined });
+      parentId: (order && order.parentId) || 0, status: state && state.status ? state.status : undefined,
+      clientId: order && order.clientId != null ? Number(order.clientId) : undefined,
+      permId: order && order.permId ? Number(order.permId) : undefined,
+      account: (order && order.account) || undefined,
+      staged: !!stagedReg[orderId] && !/^(Submitted|PreSubmitted|Filled)$/.test((state && state.status) || '') });
+    setOrderLegs(orderId, contract, order);
   });
   ib.on(EventName.orderStatus, (orderId, status, filled, remaining, avgFillPrice) => {
     if (whatIfIds.has(orderId)) return;   // a preview, never a working order
@@ -2930,6 +2938,23 @@ function liveOnConnect() {
   try { ib.reqPositions(); } catch (e) { console.log('[BRIDGE] live reqPositions failed', e.message); }
   try { ib.reqAllOpenOrders(); } catch (e) {}
   console.log(`[BRIDGE] Live book: ${book.lines()} lines subscribed (max ${LIVE_MAX_LINES})`);
+}
+
+// Order legs for the live book (Dec 2026): combo legs come as conIds; each is resolved
+// once (cached) so the app can match an order to its ticket by legs.
+const orderRaw = new Map();   // orderId → { contract, order } as TWS last reported it
+async function setOrderLegs(orderId, contract, order) {
+  try {
+    const ids = contract && contract.secType === 'BAG' ? (contract.comboLegs || []).map(l => Number(l.conId)) : [];
+    const map = new Map();
+    for (const id of ids) {
+      const c = conIdContracts[id] || await contractOfConId(id);
+      const key = legKeyOfContract(c);
+      if (key) map.set(id, key);
+    }
+    const legs = orderLegsSigned(comboLegsOf(contract, map), order && order.action);
+    if (legs) book.setOrder(orderId, { legs, clientId: order && order.clientId != null ? Number(order.clientId) : undefined });
+  } catch (e) { /* legs stay unknown; the app shows the order unmatched */ }
 }
 
 function liveOnDisconnect() {
