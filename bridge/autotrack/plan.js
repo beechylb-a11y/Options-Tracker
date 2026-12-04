@@ -155,3 +155,46 @@ export function withDeadline(promise, ms) {
     .finally(() => clearTimeout(t));
 }
 export const TICK_DEADLINE_MS = 4 * 60000;
+
+// ── Why there is no market data (Dec 2026) ──
+// On 4 Dec the bridge's TWS connection was down from the open until 11:45 ET; autotrack
+// logged only "SPX not ticking — holiday, TWS logged out or data down" and later called
+// the skipped slots "Mac asleep or bridge down". Now it names the cause from what the
+// bridge reports, records it in options.autotrack_runs (kind 'no-data'), and FRANK's
+// market data watch alerts Lew from those rows.
+export const SPX_STALE_MS = 10 * 60000;
+export const NO_DATA_FIX = {
+  'bridge-down': 'On the Mac: launchctl kickstart -k gui/$(id -u)/com.options-tracker.ib-bridge',
+  'tws-disconnected': 'Open TWS and log in; if it is already up, Settings › Bridge health › Reconnect in Shadowbook.',
+  'competing-session': 'Log out of IBKR mobile, the Client Portal or any other TWS on your live username.',
+  'not-entitled': 'Check the market data subscriptions shared to the paper login.',
+  'spx-quiet': 'Check SPX is moving in TWS; if the market is open, Settings › Bridge health › Reconnect.',
+};
+
+/**
+ * Is SPX ticking, and if not, why? From the bridge's /api/live and /api/health
+ * answers, or the error when the bridge did not answer.
+ * @returns {{ live: boolean, code: string, text: string }}
+ */
+export function marketState({ live, health, error, now = Date.now() } = {}) {
+  if (error || !live) return { live: false, code: 'bridge-down', text: `the bridge is not answering${error ? ` (${String(error).slice(0, 80)})` : ''}` };
+  const q = live.quotes && live.quotes.SPX;
+  const connected = !!(live.session && live.session.connected);
+  if (connected && q && q.ts && now - q.ts < SPX_STALE_MS) return { live: true, code: 'ok', text: 'SPX ticking' };
+  if (!connected) {
+    const why = health && health.lastError ? ` (${String(health.lastError).slice(0, 80)})` : '';
+    return { live: false, code: 'tws-disconnected', text: `the bridge is up but not connected to TWS: TWS closed, logged out or restarting${why}` };
+  }
+  const recent = ((health && health.recentErrors) || []).filter(e => e && now - Date.parse(e.at) < 20 * 60000);
+  if ((q && q.entCode === 10197) || recent.some(e => Number(e.code) === 10197))
+    return { live: false, code: 'competing-session', text: 'another login on the live IBKR username (IBKR mobile, Client Portal or a second TWS) is blocking market data (10197)' };
+  if (q && q.notEntitled) return { live: false, code: 'not-entitled', text: `TWS says SPX data is not entitled${q.entCode ? ` (${q.entCode})` : ''}` };
+  const mins = q && q.ts ? Math.round((now - q.ts) / 60000) : null;
+  return { live: false, code: 'spx-quiet', text: mins == null ? 'TWS is connected but has sent no SPX price yet (a holiday, or the feed has not started)'
+    : `TWS is connected but SPX has been quiet for ${mins} min (a holiday, or the feed stopped)` };
+}
+
+/** What to say when a slot's window passed without it running. */
+export function missedReason(down) {
+  return down ? `no market data since ${down.since} ET: ${down.text}` : 'Mac asleep or autotrack not running then';
+}

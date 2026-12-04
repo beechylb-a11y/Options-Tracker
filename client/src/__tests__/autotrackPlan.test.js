@@ -124,3 +124,40 @@ describe('withDeadline (Dec 2026)', () => {
     expect(r.error.message).toBe('x');
   });
 });
+
+// ── Why there is no market data (Dec 2026) ──
+import { marketState, missedReason, NO_DATA_FIX } from '../../../bridge/autotrack/plan.js';
+
+describe('naming the cause when SPX is not ticking', () => {
+  const now = Date.parse('2026-12-04T15:00:00Z');
+  const live = (over = {}) => ({ session: { connected: true }, quotes: { SPX: { ts: now - 30000, last: 7400 } }, ...over });
+  it('ticking', () => {
+    expect(marketState({ live: live(), now })).toMatchObject({ live: true, code: 'ok' });
+  });
+  it('bridge not answering', () => {
+    expect(marketState({ error: 'fetch failed', now })).toMatchObject({ live: false, code: 'bridge-down' });
+  });
+  it('bridge up, TWS not connected (4 Dec: the open to 11:45 ET)', () => {
+    const r = marketState({ live: live({ session: { connected: false } }), health: { connected: false, lastError: 'connect ECONNREFUSED 127.0.0.1:7497' }, now });
+    expect(r).toMatchObject({ live: false, code: 'tws-disconnected' });
+    expect(r.text).toMatch(/ECONNREFUSED/);
+  });
+  it('another login on the live username', () => {
+    expect(marketState({ live: live({ quotes: { SPX: { ts: now - 20 * 60000, notEntitled: true, entCode: 10197 } } }), now }).code).toBe('competing-session');
+    expect(marketState({ live: live({ quotes: { SPX: { ts: now - 20 * 60000 } } }), health: { recentErrors: [{ at: new Date(now - 60000).toISOString(), code: 10197 }] }, now }).code).toBe('competing-session');
+    // an old 10197 doesn't count
+    expect(marketState({ live: live({ quotes: { SPX: { ts: now - 20 * 60000 } } }), health: { recentErrors: [{ at: new Date(now - 3600000).toISOString(), code: 10197 }] }, now }).code).toBe('spx-quiet');
+  });
+  it('not entitled, and quiet', () => {
+    expect(marketState({ live: live({ quotes: { SPX: { ts: now - 20 * 60000, notEntitled: true, entCode: 10167 } } }), now }).code).toBe('not-entitled');
+    const q = marketState({ live: live({ quotes: { SPX: { ts: now - 25 * 60000 } } }), now });
+    expect(q).toMatchObject({ code: 'spx-quiet' });
+    expect(q.text).toMatch(/25 min/);
+    expect(marketState({ live: live({ quotes: {} }), now }).text).toMatch(/no SPX price yet/);
+  });
+  it('a missed slot says why; every cause has a fix', () => {
+    expect(missedReason({ code: 'tws-disconnected', text: 'the bridge is up but not connected to TWS', since: '09:31' })).toBe('no market data since 09:31 ET: the bridge is up but not connected to TWS');
+    expect(missedReason(null)).toMatch(/Mac asleep or autotrack not running/);
+    for (const c of ['bridge-down', 'tws-disconnected', 'competing-session', 'not-entitled', 'spx-quiet']) expect(NO_DATA_FIX[c]).toBeTruthy();
+  });
+});
