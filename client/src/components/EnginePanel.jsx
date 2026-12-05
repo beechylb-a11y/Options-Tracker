@@ -1935,7 +1935,8 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
       byKey.set(k, prev ? { ...prev, qty: prev.qty + q } : { strike: Number(l.strike), right, qty: q, expiry });
     }
     const out = [...byKey.values()].filter(l => l.qty !== 0);
-    const ref = `SB ${und} ${out.map(l => l.strike).sort((a, b) => a - b).join('/')}`.slice(0, 40);
+    const lastExp = out.map(l => String(l.expiry || '')).sort().pop() || '';
+    const ref = `SB ${und} ${out.map(l => l.strike).sort((a, b) => a - b).join('/')}${lastExp ? ' ' + lastExp.slice(4, 8) : ''}`.slice(0, 40);
     if (out.length < 2) return { why: 'Staging takes a 2–4 leg combo — key this one by hand.', ref };
     if (out.length > 4) return { why: 'TWS combos here take up to 4 legs — key this one by hand.', ref };
     if (out.some(l => !l.expiry)) return { why: 'No listed expiry yet — once the bridge loads the chain, staging turns on.', ref };

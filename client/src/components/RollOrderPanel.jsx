@@ -3,7 +3,11 @@ import { RefreshCw, Copy, Check } from 'lucide-react';
 import { api } from '../utils/api';
 import { legsFromNotes, matchTicketLegs } from '../utils/positionMatch';
 import { tradingSession } from '../engine/session';
-import { buildRollOrder, priceRollOrder, rollOrderText, fmtExp } from '../engine/rollOrder';
+import { buildRollOrder, priceRollOrder, rollOrderText, fmtExp, rollStageBody } from '../engine/rollOrder';
+import { orderRefFor, twsAccountFor } from '../engine/orderMatch';
+import { getAccountsList } from '../utils/accountColors';
+import { useLiveConnection, useLiveOrders } from '../live/useLive';
+import { OrderRow } from './OrderActions';
 
 // ── The roll order, ready to place (Oct 2026) ──
 // The legs that move, each with its action, live bid / ask / mid, the price of the
@@ -28,6 +32,9 @@ export default function RollOrderPanel({ pos, roll, oldStrikes, lots, tick = 0.0
   const [status, setStatus] = useState('');
   const [limit, setLimit] = useState('');
   const [copied, setCopied] = useState(false);
+  const [stage, setStage] = useState(null);           // { busy } | { ok, text } | { err }
+  const { session, status: liveStatus } = useLiveConnection();
+  const liveOrders = useLiveOrders();
   let bridgeUrl = '';
   try { bridgeUrl = localStorage.getItem('bridgeUrl') || ''; } catch (e) { /* private mode */ }
 
@@ -174,6 +181,48 @@ export default function RollOrderPanel({ pos, roll, oldStrikes, lots, tick = 0.0
           </div>
           <pre data-testid="roll-text" className="mono" style={{ margin: 0, fontSize: 12, color: 'var(--c-c9d1d9)', whiteSpace: 'pre-wrap' }}>{text}</pre>
         </div>
+        {bridgeUrl && (() => {
+          // Stage it in TWS (Dec 2026): one combo at the limit, never transmitted.
+          const newExp = String(roll.expiry || '').replace(/-/g, '') || (order.legs.find(l => l.role === 'open') || {}).expiry || '';
+          const acct = twsAccountFor(pos.account, getAccountsList(), (session && session.accounts) || []);
+          const body = rollStageBody({ underlying: pos.underlying, legs: order.legs, limit: lim, account: acct || undefined,
+            orderRef: orderRefFor(pos.ticketRef, pos.underlying, order.legs.filter(l => l.role === 'open').map(l => l.strike), newExp) });
+          // Working orders on the legs being closed — the old profit target. Once the roll
+          // fills it would OPEN a position, so it is listed here to cancel.
+          const oldKeys = (oldLegs || []).map(l => `${l.expiry}|${Number(l.strike)}|${l.right}`);
+          const resting = (liveOrders || []).filter(o => o && !/^(Filled|Cancelled|ApiCancelled)$/.test(o.status || '') && Array.isArray(o.legs)
+            && o.legs.some(l => oldKeys.includes(l.key)) && !o.legs.some(l => !oldKeys.includes(l.key)));
+          const clientId = liveStatus && liveStatus.clientId;
+          async function send() {
+            setStage({ busy: true });
+            try {
+              const r = await fetch(`${bridgeUrl.replace(/\/+$/, '')}/api/stage-order`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' }, body: JSON.stringify(body) });
+              const j = await r.json().catch(() => ({}));
+              if (!r.ok || !j.staged) throw new Error(j.error || `bridge said ${r.status}`);
+              setStage({ ok: true, text: `Staged in TWS, not transmitted (order ${(j.ids || []).join(', ')}) — transmit it in TWS. ${(j.summary || []).join(' · ')}` });
+            } catch (e) { setStage({ err: e.message }); }
+          }
+          return (
+            <div style={{ borderTop: `1px solid ${C.border}`, padding: '8px 12px' }}>
+              {resting.length > 0 && (
+                <div style={{ marginBottom: 8 }}>
+                  <div style={{ fontSize: 11.5, color: C.amber }}>Resting in TWS on the legs you're closing — once the roll fills it would open a position. Cancel it:</div>
+                  {resting.map(o => <OrderRow key={o.orderId} status="working" order={o} fix={null} mine={clientId != null && Number(o.clientId) === Number(clientId)} />)}
+                </div>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {body.error
+                  ? <span data-testid="roll-stage-off" style={{ fontSize: 12, color: C.amber }}>{body.error}</span>
+                  : <button data-testid="roll-stage" onClick={send} disabled={stage && stage.busy}
+                      style={{ padding: '6px 14px', borderRadius: 999, border: `1.5px solid ${C.blue}`, color: C.blue, fontSize: 12.5, fontWeight: 600 }}>
+                      {stage && stage.busy ? 'Staging…' : 'Stage roll in TWS'}</button>}
+                {!body.error && <span style={{ fontSize: 11.5, color: C.faint }}>{body.side} {body.entry.toFixed(2)} · DAY · not transmitted{acct ? ` · ${acct}` : ''}</span>}
+              </div>
+              {stage && stage.ok && <div data-testid="roll-staged" style={{ fontSize: 12, color: C.buy, marginTop: 6 }}>{stage.text}</div>}
+              {stage && stage.err && <div style={{ fontSize: 12, color: C.sell, marginTop: 6 }}>Not staged: {stage.err}</div>}
+            </div>
+          );
+        })()}
       </>)}
     </div>
   );

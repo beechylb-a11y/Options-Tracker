@@ -12,7 +12,7 @@ Options-trading app: React/Vite client (`client/`), Express server (`server/`) o
 - `main` only takes changes through pull requests. The master merges them (`gh api -X PUT repos/beechylb-a11y/Options-Tracker/pulls/<n>/merge -f merge_method=rebase`). Railway deploys every change to `main`.
 
 ## Hard rules (every session)
-- Staged TWS orders are always `transmit=false`.
+- Opening orders are staged untransmitted (`transmit=false`). Cancels, and amendments to working closing orders, are sent on an explicit confirm in the app (Vasa, 5 Dec 2026). The bridge changes only its own orders (client id `CLIENT_ID`).
 - Never send a stop-loss to TWS — only the entry and the profit target. Vasa manages losses himself.
 - Never enter passwords; Vasa logs into the IBKR Portal himself.
 - TWS is read-only for computer use: never click, type or script in it.

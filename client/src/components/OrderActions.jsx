@@ -131,3 +131,34 @@ export function StrayOrders({ tickets, onlyKeys = null, notes = '', rowIndex }) 
     </div>
   );
 }
+
+/** After a roll is logged: offer to stage the new ticket's profit target (GTC, not transmitted). */
+export function StageTargetOffer({ body, onDone }) {
+  const [st, setSt] = useState(null);
+  let bridgeUrl = '';
+  try { bridgeUrl = (localStorage.getItem('bridgeUrl') || '').replace(/\/+$/, ''); } catch (e) { /* private mode */ }
+  async function send() {
+    setSt({ busy: true });
+    try {
+      const r = await fetch(`${bridgeUrl}/api/stage-order`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.staged) throw new Error(j.error || `bridge said ${r.status}`);
+      setSt({ ok: `Staged, not transmitted (order ${(j.ids || []).join(', ')}) — transmit it in TWS.` });
+    } catch (e) { setSt({ err: e.message }); }
+  }
+  const btn = tone => ({ padding: '6px 14px', borderRadius: 999, border: `1.5px solid ${tone}`, color: tone, fontSize: 12.5, fontWeight: 600, background: 'transparent' });
+  return (
+    <div data-testid="target-offer" style={{ padding: 14, borderRadius: 12, border: `1px solid ${C.line}`, background: C.bg }}>
+      <div style={{ fontWeight: 700, color: C.green }}>Roll logged.</div>
+      <div style={{ marginTop: 6, color: C.text, fontSize: 13 }}>
+        Stage the new target · <span className="mono">{body.side === 'credit' ? 'BUY' : 'SELL'} {body.lots} @ {f2(body.price)} GTC</span>
+        {body.account ? <span style={{ color: C.grey }}> · {body.account}</span> : null}</div>
+      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+        {bridgeUrl && !(st && st.ok) && <button data-testid="target-stage" style={btn(C.blue)} disabled={st && st.busy} onClick={send}>{st && st.busy ? 'Staging…' : 'Stage in TWS'}</button>}
+        <button data-testid="target-done" style={btn(C.grey)} onClick={onDone}>Done</button>
+      </div>
+      {st && st.ok && <div style={{ fontSize: 12, color: C.green, marginTop: 6 }}>{st.ok}</div>}
+      {st && st.err && <div style={{ fontSize: 12, color: C.red, marginTop: 6 }}>Not staged: {st.err}</div>}
+    </div>
+  );
+}

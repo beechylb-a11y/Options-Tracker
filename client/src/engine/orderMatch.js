@@ -1,3 +1,4 @@
+import { matchAccount } from '../utils/capital';
 // TWS orders ↔ tickets (Dec 2026).
 //
 // A ticket's closing order is matched by LEGS and ACCOUNT, never by tag alone: a roll
@@ -64,4 +65,10 @@ export function orderRefFor(ticketRef, underlying, strikes, expiry) {
   const ks = [...(strikes || [])].map(Number).sort((a, b) => a - b).join('/');
   const mmdd = String(expiry || '').slice(4, 8);
   return `SB T${ticketRef} ${String(underlying || '').toUpperCase()} ${ks}${mmdd ? ' ' + mmdd : ''}`.slice(0, 40);
+}
+
+/** The TWS account an app account trades in: the TWS login's account that maps back to it. '' when none does. */
+export function twsAccountFor(appAccountId, accounts = [], sessionAccounts = []) {
+  const hit = (sessionAccounts || []).find(id => { const a = matchAccount(id, accounts); return a && a.id === appAccountId; });
+  return hit || '';
 }

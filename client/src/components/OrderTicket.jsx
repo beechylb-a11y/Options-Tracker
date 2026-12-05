@@ -15,6 +15,11 @@ import {
 import { exitRuleFor, STOP_LOSS_PCT } from '../engine/data';
 import TicketHelp, { OFFSET_TIP } from './TicketHelp';
 import RollOrderPanel from './RollOrderPanel';
+import { StageTargetOffer } from './OrderActions';
+import { newTargetBody } from '../engine/rollOrder';
+import { twsAccountFor } from '../engine/orderMatch';
+import { getAccountsList } from '../utils/accountColors';
+import { liveStore } from '../live/liveStore';
 import RollExpiryChooser from './RollExpiryChooser';
 import { rollChain } from '../engine/rollChain';
 import { checkupFor } from './Checkup45';
@@ -416,6 +421,7 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
   const [decRow, setDecRow] = useState(null);
   const [check, setCheck] = useState(null);
   const [rollLegs, setRollLegs] = useState(null);
+  const [rolledOffer, setRolledOffer] = useState(null);   // the new target to stage, once a roll is logged
   const [rollMid, setRollMid] = useState(null);
   useEffect(() => {
     if (!pos.ticketRef || !api.getDecisions) return;
@@ -514,6 +520,7 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
         closeVix: snapV.closeVix ?? null, closeIV: snapV.closeIV ?? null,
         closeUnderlyingPrice: snapV.closeUnderlyingPrice ?? null, closeVix1d: snapV.closeVix1d ?? null
       });
+      const rollTs = new Date().toISOString();
       await api.logDecision({
         engine: pos.engine || '45DTE', underlying: pos.underlying,
         strategy: `${pos.underlying} - ${pos.strategy} - ${rq} contract${rq !== 1 ? 's' : ''}`,
@@ -529,10 +536,19 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
           + `Net roll ${rs.net >= 0 ? rs.net.toFixed(2) + ' cr' : Math.abs(rs.net).toFixed(2) + ' db'}; cumulative basis ${rs.cumulative.toFixed(2)} ${rs.cumulative >= 0 ? 'cr' : 'db'}.`
           + twsTxt
           + (notes ? '\n\n--- My notes ---\n' + notes : ''),
-        account: pos.account, timestamp: new Date().toISOString(),
+        account: pos.account, timestamp: rollTs,
         price: es.spot || snapV.closeUnderlyingPrice || '', iv: es.iv || '', vix: snapV.closeVix || '',
         dte: '45DTE', expiryDate: roll.expiry || ''
       });
+      // Offer the new ticket's profit target, staged GTC in TWS (Dec 2026). The new
+      // ticket's row is found by the timestamp it was logged with (the log returns values only).
+      const newRef = await Promise.resolve().then(() => api.getDecisions())
+        .then(ds => { const d = (ds || []).find(x => x.Timestamp === rollTs); return d ? d._rowIndex : undefined; }).catch(() => undefined);
+      const tgt = !partial && rollLegs && rollLegs.length ? newTargetBody({ underlying: pos.underlying, oldLegs: rollLegs, oldStrikes, newStrikes: roll.strikes,
+        newExpiry: roll.expiry, openFull: rs.openFull, strategy: pos.strategy, lots: rq, tick,
+        account: twsAccountFor(pos.account, getAccountsList(), (liveStore.getState().session || {}).accounts || []) || undefined,
+        ticketRef: newRef }) : null;
+      if (tgt) { setRolledOffer(tgt); setBusy(false); return; }
       onDone && onDone();
     } catch (e) {
       setMsg({ err: true, text: 'Roll failed: ' + e.message + ' — if the old tranche was written but the new ticket was not, log the new legs from the engine.' });
@@ -569,6 +585,7 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
   return (
     <Modal onClose={onClose} width={720}>
       <div>
+        {rolledOffer && <StageTargetOffer body={rolledOffer} onDone={() => { setRolledOffer(null); onDone && onDone(); }} />}
 
         {/* Header — the board row: verdict, what it is, whole-position P&L (Oct 2026). */}
         <TicketHeader check={check} fallback={check === null && /45/.test(pos.engine || '') ? 'Checking…' : pos.engine || 'Open'}

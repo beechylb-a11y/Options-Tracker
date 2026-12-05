@@ -1,3 +1,5 @@
+import { exitRuleFor } from './data';
+import { orderRefFor } from './orderMatch';
 // ── The roll as one order (Oct 2026) ──
 //
 // The Roll tab recorded a roll after the fact: two prices typed in. This builds the
@@ -109,4 +111,65 @@ export function rollOrderText({ underlying, legs, price, limit, lots }) {
     lines.push(`  In TWS: ${credit ? `SELL the combo @ ${x} (or BUY @ −${x})` : `BUY the combo @ ${x}`} · DAY`);
   }
   return lines.join('\n');
+}
+
+// ── Staging the roll in TWS (Dec 2026) ──
+
+/**
+ * The roll order as a /api/stage-order body: one combo, legs per lot (+ buy, − sell),
+ * both expiries; the limit + = credit, − = debit. Never transmitted (the bridge sets that).
+ * @returns body | { error }
+ */
+export function rollStageBody({ underlying, legs, limit, account, orderRef }) {
+  const net = netRollLegs(legs || []);
+  if (!net.length) return { error: 'Nothing moves — no roll to stage' };
+  if (net.length > 4) return { error: 'TWS combos take up to 4 legs — roll each side, or key it by hand' };
+  const lim = Number(limit);
+  if (!(Math.abs(lim) > 0)) return { error: 'Even roll — set a limit of at least one tick' };
+  const lots = net.map(l => l.qty).reduce((a, b) => gcd(a, b));
+  return {
+    kind: 'roll', underlying: String(underlying || '').toUpperCase(), lots,
+    legs: net.map(l => ({ strike: Number(l.strike), right: l.right, qty: (l.action === 'BUY' ? 1 : -1) * (l.qty / lots), expiry: String(l.expiry) })),
+    side: lim > 0 ? 'credit' : 'debit', entry: Math.abs(lim),
+    ...(account ? { account } : {}), ...(orderRef ? { orderRef } : {}),
+  };
+}
+
+/** The legs held per lot once the roll has filled: carried legs plus the new ones. */
+export function legsAfterRoll(oldLegs, oldStrikes, newStrikes, newExpiry = '') {
+  const o = buildRollOrder({ oldLegs, oldStrikes, newStrikes, newExpiry, lots: 1 });
+  const opened = o.legs.filter(l => l.role === 'open').map(l => ({ strike: l.strike, right: l.right, qty: (l.action === 'BUY' ? 1 : -1) * l.qty, expiry: l.expiry }));
+  return [...o.carried.map(l => ({ strike: Number(l.strike), right: l.right, qty: l.qty, expiry: String(l.expiry) })), ...opened];
+}
+
+/**
+ * The new ticket's profit target as a close price per share — credit positions only,
+ * where max profit is the credit taken in. Null otherwise (set it in the engine).
+ */
+export function newTargetAfterRoll({ isCredit, openPx, strategy, tick = 0.01 }) {
+  if (!isCredit || !(openPx > 0)) return null;
+  const rule = exitRuleFor('45DTE', strategy);
+  if (!rule || rule.basis === 'entry') return null;
+  const px = openPx * (1 - rule.target / 100);
+  return Math.round(Math.floor(px / tick + 1e-9) * tick * 100) / 100;
+}
+
+/**
+ * The new ticket's profit target as a /api/stage-order body (kind 'target', GTC), on the
+ * legs held after the roll. Null when no target can be worked out here (debit positions).
+ */
+export function newTargetBody({ underlying, oldLegs, oldStrikes, newStrikes, newExpiry, openFull, strategy, lots, tick = 0.01, account, ticketRef }) {
+  const isCredit = Number(openFull) > 0;
+  const openPx = Math.abs(Number(openFull));
+  const price = newTargetAfterRoll({ isCredit, openPx, strategy, tick });
+  if (price == null) return null;
+  const legs = legsAfterRoll(oldLegs, oldStrikes, newStrikes, newExpiry);
+  if (legs.length < 2) return null;
+  const exp = legs.map(l => l.expiry).sort().pop();
+  return {
+    kind: 'target', underlying: String(underlying || '').toUpperCase(), legs, lots: Math.max(1, Math.round(lots || 1)),
+    side: 'credit', price, entry: openPx, tif: 'GTC',
+    ...(account ? { account } : {}),
+    ...(ticketRef != null ? { orderRef: orderRefFor(ticketRef, underlying, legs.map(l => l.strike), exp) } : {}),
+  };
 }
