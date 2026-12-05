@@ -39,6 +39,20 @@ describe('roll chain', () => {
   });
 });
 
+describe('roll chain prices and the NY roll date (Dec 2026)', () => {
+  const T76 = { _rowIndex: 76, Timestamp: '2026-11-24T16:00:00Z', Contracts: '1', 'Wing Strikes': '7460 / 7625', 'Net Debit/Credit': '51.60', Notes: '' };
+  const T83 = { _rowIndex: 83, Timestamp: '2026-12-03T01:00:00Z', Notes: 'Rolled from TICKET-76 (7460 / 7625, entry 51.60 cr). Net roll 4.50 cr; cumulative basis 56.10 cr.' };
+  const close = notes => [{ 'Ticket Ref': '76', 'Close Date': '2026-12-03', 'Close Price': '68.60', 'Qty Closed': '1', 'P&L ($)': '-1702.6', Notes: notes }];
+  it('carries the old ticket’s entry and close prices, and takes the roll date from the TWS fill', () => {
+    const c = rollChain(T83, { decisions: [T76, T83], closes: close('ROLLED → 7460/7625 exp 2027-01-15 @ 73.10 cr. TWS roll fill 2026-12-02 15:41 ET, IBKR commission [x].') });
+    expect(c.links[0]).toMatchObject({ entry: 51.6, closePx: 68.6, rollYmd: '20261202', realised: -1702.6, net: 4.5 });
+  });
+  it('without the TWS fill text the roll date is the close date; a missing ticket has no entry', () => {
+    expect(rollChain(T83, { decisions: [T76, T83], closes: close('typed by hand') }).links[0].rollYmd).toBe('20261203');
+    expect(rollChain(T83, { decisions: [T83], closes: close('') }).links[0].entry).toBeNull();
+  });
+});
+
 describe('review with leg IVs logged at entry', () => {
   const legs = [[699, 'P', 1], [709, 'P', -1], [755, 'C', -1], [765, 'C', 1]].map(([strike, right, qty]) => ({ strike, right, qty, expiry: '20261120' }));
   const nowIv = { '699P': 26, '709P': 24.5, '755C': 17, '765C': 16.5 };

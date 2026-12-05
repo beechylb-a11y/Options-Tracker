@@ -57,7 +57,16 @@ export function rollChain(dec, { decisions = [], closes = [] } = {}) {
     const realised = cs.length ? cs.reduce((a, c) => a + (num(c['P&L ($)'] ?? c.pnl) || 0), 0)
       : (d ? num(d['Actual P&L']) || 0 : 0);
     const closeYmd = cs.map(c => ymd(c['Close Date'] ?? c.closeDate)).filter(Boolean).sort().pop() || ymd(sessionDateOf(child.Timestamp));
+    // Prices for the story (Dec 2026): what the old ticket opened at, what it closed at
+    // (qty-weighted over its tranches), and the roll's New York date from the TWS fill.
+    const qtyOf = c => num(c['Qty Closed'] ?? c.qtyClosed) || 1;
+    const priced = cs.filter(c => num(c['Close Price'] ?? c.closePrice) != null);
+    const closePx = priced.length ? Math.round(priced.reduce((a, c) => a + num(c['Close Price'] ?? c.closePrice) * qtyOf(c), 0) / priced.reduce((a, c) => a + qtyOf(c), 0) * 100) / 100 : null;
+    const twsDate = cs.map(c => /TWS roll fill (\d{4})-(\d{2})-(\d{2})/.exec(String(c.Notes ?? c.notes ?? ''))).find(Boolean);
     links.unshift({
+      entry: d ? num(d['Net Debit/Credit']) : null,
+      closePx,
+      rollYmd: twsDate ? `${twsDate[1]}${twsDate[2]}${twsDate[3]}` : closeYmd,
       ref,
       strikes: d ? String(d['Wing Strikes'] || '') : '',
       entryYmd: d ? ymd(sessionDateOf(d.Timestamp)) : null,
