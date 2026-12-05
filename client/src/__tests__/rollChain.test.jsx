@@ -51,6 +51,11 @@ describe('roll chain prices and the NY roll date (Dec 2026)', () => {
     expect(rollChain(T83, { decisions: [T76, T83], closes: close('typed by hand') }).links[0].rollYmd).toBe('20261203');
     expect(rollChain(T83, { decisions: [T83], closes: close('') }).links[0].entry).toBeNull();
   });
+  it('the old ticket’s expiry comes from its Legs line', () => {
+    const t76 = { ...T76, Notes: 'Legs: -1 7460C 20270108 / +1 7625C 20270108' };
+    expect(rollChain(T83, { decisions: [t76, T83], closes: close('') }).links[0].expiry).toBe('20270108');
+    expect(rollChain(T83, { decisions: [T76, T83], closes: close('') }).links[0].expiry).toBeNull();
+  });
 });
 
 describe('review with leg IVs logged at entry', () => {

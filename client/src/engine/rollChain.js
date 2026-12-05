@@ -65,6 +65,7 @@ export function rollChain(dec, { decisions = [], closes = [] } = {}) {
     const twsDate = cs.map(c => /TWS roll fill (\d{4})-(\d{2})-(\d{2})/.exec(String(c.Notes ?? c.notes ?? ''))).find(Boolean);
     links.unshift({
       entry: d ? num(d['Net Debit/Credit']) : null,
+      expiry: d ? ((String(d.Notes || '').match(/Legs:[^\n]*/) || [''])[0].match(/\d{8}/g) || []).sort().pop() || null : null,
       closePx,
       rollYmd: twsDate ? `${twsDate[1]}${twsDate[2]}${twsDate[3]}` : closeYmd,
       ref,
