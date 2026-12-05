@@ -229,7 +229,7 @@ export function useTicketOrders(row) {
   if (!ticket) return { ticket: null, status: null, strays: [], fixes: 0 };
   const status = targetStatus(ticket, env);
   const ks = new Set(ticket.legs.map(l => String(l.key).split(' ')[2]));
-  const strays = strayOrders([ticket], env).filter(s => s.order.legs.every(l => {
+  const strays = strayOrders([ticket], env).filter(s => String(s.order.account) === String(ticket.account) && s.order.legs.every(l => {
     const [u, , k] = String(l.key).split(' ');
     return u === ticket.underlying && ks.has(k);
   }));

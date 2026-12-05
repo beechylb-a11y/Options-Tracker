@@ -34,7 +34,7 @@ describe('check-up card B', () => {
     expect(screen.getByTestId('kpi-manage').textContent).toMatch(/25 Dec20 days · 163 pts cushion/);
     expect(screen.getByTestId('checkup-panel-story').style.display).not.toBe('none');
     expect(screen.getByTestId('story-steps').textContent).toMatch(/Sold 8 Jan[\s\S]*51\.60 cr[\s\S]*2 Dec · roll 4\.50 cr[\s\S]*Closed 8 Jan[\s\S]*68\.60 db[\s\S]*−\$1,703[\s\S]*Sold 15 Jan[\s\S]*73\.10 cr[\s\S]*Worth[\s\S]*56\.85[\s\S]*\+\$1,625/);
-    expect(screen.getByTestId('story-totals').textContent).toMatch(/56\.10[\s\S]*56\.85[\s\S]*−\$78/);
+    expect(screen.getByTestId('story-totals').textContent).toMatch(/Net credit after rolls and fees 56\.07[\s\S]*cost to close 56\.85[\s\S]*−\$78/);
     expect(screen.getByTestId('story-moved').textContent).toMatch(/Price[\s\S]*\+\$2,193[\s\S]*Time[\s\S]*\+\$229[\s\S]*IV[\s\S]*−\$619[\s\S]*Not explained[\s\S]*−\$178/);
   });
 
@@ -69,8 +69,11 @@ describe('check-up card B', () => {
     expect(screen.getByTestId('kpi-maxProfit').textContent).toMatch(/\$7,310/);
   });
 
-  it('no live marks: dashes, never NaN', () => {
-    render(<CheckupCard row={{ ...row, review: { ...review, action: 'unknown', metrics: { ...metrics, pnl$: null, plan$: null } } }} />);
+  it('no live marks (the engine returns metrics: {}): the ticket’s own entry, credit kept, dashes, never NaN', () => {
+    render(<CheckupCard row={{ ...row, t: { ...row.t, entry: { ncd: 73.1 }, notes: 'Legs: -1 7460C 20270115 / +1 7625C 20270115' }, review: { ...review, action: 'unknown', metrics: {} } }} />);
+    expect(screen.getByTestId('story-steps').textContent).toMatch(/Sold 15 Jan[\s\S]*73\.10 cr/);
+    expect(screen.getByTestId('story-totals').textContent).toMatch(/Net credit/);
+    expect(screen.getByTestId('story-totals').textContent).not.toMatch(/Debit/);
     expect(screen.getByTestId('kpi-position').textContent).toMatch(/—/);
     expect(screen.getByTestId('checkup-card').textContent).not.toMatch(/NaN/);
   });
@@ -86,5 +89,11 @@ describe('check-up card B', () => {
     const orders = screen.getByTestId('checkup-panel-orders');
     expect(within(orders).getAllByTestId('order-status').map(e => e.textContent).join('|')).toMatch(/no target in TWS\|legs not held/);
     expect(within(orders).getByTestId('order-cancel')).toBeTruthy();
+    cleanup();
+    // the same stray seen from a card in another account is not this card's to fix
+    setAccountsList([{ id: 'p1', name: 'PaperTrade' }, { id: 'a2', twsAccount: 'U555' }]);
+    liveStore.applySnapshot({ ...liveStore.getState(), session: { accounts: ['DUQ739754', 'U555'] } });
+    render(<CheckupCard row={{ ...r, openRow: { ticketRef: 90, account: 'a2' } }} />);
+    expect(screen.getByTestId('checkup-tab-orders').textContent).toBe('Orders');
   });
 });

@@ -408,9 +408,15 @@ export function CheckupCard({ row, onAction }) {
   const chips = reasonChips({ shorts, events: m.events, ivChange: m.ivChange, shortVega: m.shortVega, trendFit: m.trendFit, warnings: rv.warnings });
   const live = rv.action !== 'unknown';
   const maxProfit$ = t.entry && t.entry.maxProfit != null ? t.entry.maxProfit * (q || 1) : (m.isCredit && m.ncd != null ? Math.abs(m.ncd) * 100 * (q || 1) : null);
-  const tiles = kpiTiles(chain, live ? m : { ...m, pnl$: null }, q, near ? near.cushion : null, maxProfit$);
-  const steps = storySteps(chain, live ? m : { ...m, pnl$: null }, q);
-  const totals = storyTotals(chain, live ? m : { ...m, pnl$: null }, q);
+  // No live check-up (the engine returns empty metrics): tell the story from the ticket itself.
+  const notesLegs = live ? null : legsFromNotes(t.notes);
+  const entryNcd = t.entry && t.entry.ncd != null && Number(t.entry.ncd) !== 0 ? Number(t.entry.ncd) : null;
+  const mm = live ? m : { ...m, pnl$: null, ncd: m.ncd != null ? m.ncd : entryNcd,
+    isCredit: m.isCredit != null ? m.isCredit : (m.ncd != null ? m.ncd : entryNcd || 0) > 0,
+    nearExp: m.nearExp || (notesLegs ? notesLegs.map(l => String(l.expiry)).sort()[0] : (legs && legs.length ? legs.map(l => String(l.expiry)).sort()[0] : null)) };
+  const tiles = kpiTiles(chain, mm, q, near ? near.cushion : null, maxProfit$);
+  const steps = storySteps(chain, mm, q);
+  const totals = storyTotals(chain, mm, q);
   const b = live ? breakdown(m, q) : null;
   // The verdict, then why — "Tested at 7460C — roll out in time · The short 7460C is tested (38Δ)."
   const why0 = noDaysLeft(rv.reasons && rv.reasons[0]);
@@ -473,8 +479,8 @@ export function CheckupCard({ row, onAction }) {
           ))}
         </div>
         <div data-testid="story-totals" style={{ fontSize: 12.5, color: 'var(--c-a8b2be)', marginTop: 8 }}>
-          {totals.isCredit ? 'Credit taken' : 'Debit paid'} <span className="mono">{totals.inPx != null ? totals.inPx.toFixed(2) : '—'}</span>
-          {' · '}{totals.isCredit ? 'cost to close' : 'value now'} <span className="mono">{totals.outPx != null ? totals.outPx.toFixed(2) : '—'}</span>
+          {totals.inSide === 'db' ? 'Net debit' : 'Net credit'}{chain ? ' after rolls and fees' : ''} <span className="mono">{totals.inPx != null ? totals.inPx.toFixed(2) : '—'}</span>
+          {' · '}{totals.outLabel} <span className="mono">{totals.outPx != null ? totals.outPx.toFixed(2) : '—'}</span>
           {' · '}position <b className="mono" style={{ color: totals.position == null ? 'var(--c-8b949e)' : totals.position >= 0 ? 'var(--c-3fb950)' : 'var(--c-f85149)' }}>{money(totals.position)}</b>
         </div>
         {b && (

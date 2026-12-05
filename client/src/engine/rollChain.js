@@ -65,9 +65,11 @@ export function rollChain(dec, { decisions = [], closes = [] } = {}) {
     const twsDate = cs.map(c => /TWS roll fill (\d{4})-(\d{2})-(\d{2})/.exec(String(c.Notes ?? c.notes ?? ''))).find(Boolean);
     links.unshift({
       entry: d ? num(d['Net Debit/Credit']) : null,
-      expiry: d ? ((String(d.Notes || '').match(/Legs:[^\n]*/) || [''])[0].match(/\d{8}/g) || []).sort().pop() || null : null,
+      // the front expiry, as the open ticket is named (a calendar reads its near month)
+      expiry: d ? ((String(d.Notes || '').match(/Legs:[^\n]*/) || [''])[0].match(/\d{8}/g) || []).sort()[0] || null : null,
       closePx,
-      rollYmd: twsDate ? `${twsDate[1]}${twsDate[2]}${twsDate[3]}` : closeYmd,
+      // the TWS fill's NY date; else the NY session the new ticket was logged in (a typed close date can be the next day here)
+      rollYmd: twsDate ? `${twsDate[1]}${twsDate[2]}${twsDate[3]}` : (ymd(sessionDateOf(child.Timestamp)) || closeYmd),
       ref,
       strikes: d ? String(d['Wing Strikes'] || '') : '',
       entryYmd: d ? ymd(sessionDateOf(d.Timestamp)) : null,

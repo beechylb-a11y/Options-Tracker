@@ -48,12 +48,16 @@ describe('roll chain prices and the NY roll date (Dec 2026)', () => {
     expect(c.links[0]).toMatchObject({ entry: 51.6, closePx: 68.6, rollYmd: '20261202', realised: -1702.6, net: 4.5 });
   });
   it('without the TWS fill text the roll date is the close date; a missing ticket has no entry', () => {
+    // no TWS fill text: the new ticket's own session date, so the Closed and Sold steps agree (logged after the close → next session)
     expect(rollChain(T83, { decisions: [T76, T83], closes: close('typed by hand') }).links[0].rollYmd).toBe('20261203');
+    expect(rollChain({ ...T83, Timestamp: '2026-12-02T17:00:00Z' }, { decisions: [T76, T83], closes: close('typed by hand') }).links[0].rollYmd).toBe('20261202');
     expect(rollChain(T83, { decisions: [T83], closes: close('') }).links[0].entry).toBeNull();
   });
   it('the old ticket’s expiry comes from its Legs line', () => {
     const t76 = { ...T76, Notes: 'Legs: -1 7460C 20270108 / +1 7625C 20270108' };
     expect(rollChain(T83, { decisions: [t76, T83], closes: close('') }).links[0].expiry).toBe('20270108');
+    const cal = { ...T76, Notes: 'Legs: -1 7460C 20261219 / +1 7460C 20270115' };   // a calendar: named by its front expiry, like the open ticket
+    expect(rollChain(T83, { decisions: [cal, T83], closes: close('') }).links[0].expiry).toBe('20261219');
     expect(rollChain(T83, { decisions: [T76, T83], closes: close('') }).links[0].expiry).toBeNull();
   });
 });

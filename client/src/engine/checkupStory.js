@@ -34,20 +34,25 @@ export function storySteps(chain, m, q) {
   }
   const what = day(m.nearExp) || '';
   if (m.ncd != null) out.push({ ymd: m.entryYmd || null, verb: m.isCredit ? 'Sold' : 'Bought', what, px: Math.abs(m.ncd), side: m.isCredit ? 'cr' : 'db', pnl: null, note: null });
-  out.push({ ymd: null, verb: 'Worth', what, px: markNow(m, q), side: null, pnl: m.pnl$ != null ? m.pnl$ : null, note: null });
+  const now = markNow(m, q);
+  if (now != null || m.pnl$ != null) out.push({ ymd: null, verb: 'Worth', what, px: now, side: null, pnl: m.pnl$ != null ? m.pnl$ : null, note: null });
   return out;
 }
 
-/** Credit taken in (or debit paid) across the rolls, the cost to close now, and the position. */
+/**
+ * The position's net entry per share across the rolls (fees included), what it is worth
+ * now, and the position. Built from this ticket's entry plus what the rolls banked — the
+ * same figure the card's break-evens use — so in and out always add up to the position,
+ * also when a roll note is missing or the rolls turned a credit into a net debit.
+ */
 export function storyTotals(chain, m, q) {
-  const links = (chain && chain.links) || [];
-  let inPx = m.ncd != null ? Math.abs(m.ncd) : null;
-  if (links.length) {
-    if (chain.basis != null) inPx = Math.abs(chain.basis);
-    else if (links[0].entry != null) inPx = Math.abs(links[0].entry) + links.reduce((a, l) => a + (l.net || 0) * (m.isCredit ? 1 : -1), 0);
-  }
   const banked = chain ? chain.banked || 0 : 0;
-  return { inPx, outPx: markNow(m, q), position: m.pnl$ != null ? m.pnl$ + banked : null, isCredit: !!m.isCredit };
+  const entryPos = m.ncd != null ? Number(m.ncd) + banked / (100 * (q || 1)) : null;   // + credit, − debit
+  return {
+    inPx: entryPos != null ? Math.abs(entryPos) : null, inSide: entryPos == null ? null : entryPos >= 0 ? 'cr' : 'db',
+    outPx: markNow(m, q), outLabel: m.isCredit ? 'cost to close' : 'value now',
+    position: m.pnl$ != null ? m.pnl$ + banked : null,
+  };
 }
 
 /** The four tiles: Position · This spread · Banked (or Max profit) · Manage by. */
@@ -61,13 +66,14 @@ export function kpiTiles(chain, m, q, cushionPts, maxProfit$ = null) {
   if (chain && chain.links && chain.links.length) {
     const last = chain.links[chain.links.length - 1];
     tiles.push({ id: 'banked', label: chain.rolls > 1 ? `Banked in ${chain.rolls} rolls` : 'Banked in roll', value: money(banked),
-      sub: chain.rolls > 1 ? `${chain.rolls} earlier tickets` : `${day(last.expiry) || `TICKET-${last.ref}`}, ${f2(last.entry)} → ${f2(last.closePx)}`, tone: tone(banked) });
+      sub: chain.rolls > 1 ? `${chain.rolls} earlier tickets`
+        : [day(last.expiry) || `TICKET-${last.ref}`, last.entry != null || last.closePx != null ? `${f2(last.entry)} → ${f2(last.closePx)}` : null].filter(Boolean).join(', '), tone: tone(banked) });
   } else {
     tiles.push({ id: 'maxProfit', label: 'Max profit', value: maxProfit$ != null && Number.isFinite(maxProfit$) ? `$${Math.round(maxProfit$).toLocaleString('en-US')}` : '—', sub: '', tone: null });
   }
   const manageYmd = m.nearExp && m.closeDte != null ? ymdAdd(m.nearExp, -m.closeDte) : null;
   const parts = [];
-  if (m.daysToClose != null && Number.isFinite(m.daysToClose)) parts.push(`${Math.max(0, Math.round(m.daysToClose))} days`);
+  if (m.daysToClose != null && Number.isFinite(m.daysToClose)) { const d = Math.round(m.daysToClose); parts.push(d < 0 ? `${-d} days past` : `${d} days`); }
   if (cushionPts != null && Number.isFinite(cushionPts)) parts.push(`${Math.round(Math.abs(cushionPts))} pts cushion`);
   tiles.push({ id: 'manage', label: 'Manage by', value: day(manageYmd) || '—', sub: parts.join(' · '), tone: null });
   return tiles;
