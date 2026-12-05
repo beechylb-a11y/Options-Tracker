@@ -20,6 +20,7 @@ describe('OrderActions', () => {
     calls = [];
     global.fetch = vi.fn(async (url, init) => { calls.push({ url, body: init && init.body ? JSON.parse(init.body) : null }); return { ok: true, json: async () => ({ ok: true, transmitted: true }) }; });
     vi.spyOn(api, 'updateTicketNotes').mockResolvedValue({ ok: true });
+    vi.spyOn(api, 'getDecisions').mockResolvedValue([{ _rowIndex: 83, Notes: 'old notes' }]);
   });
 
   it('wrong price → Amend opens the sheet; Confirm sends it and notes it on the ticket', async () => {
@@ -56,7 +57,7 @@ describe('OrderActions', () => {
   });
 
   it('a stray on legs not held shows Cancel and no Amend; Cancel calls the cancel route', async () => {
-    book([order({ orderId: 30, legs: closeLegs('20270108'), lmtPrice: 25.8 })]);
+    book([order({ orderId: 30, legs: closeLegs('20270108'), lmtPrice: 25.8, ref: 'SB T76 SPX 7460/7625 0108' })]);
     render(<StrayOrders tickets={[ticket]} />);
     expect(screen.getByTestId('order-status').textContent).toMatch(/legs not held/i);
     expect(screen.queryByTestId('order-amend')).toBeNull();

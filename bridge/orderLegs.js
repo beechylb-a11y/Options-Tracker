@@ -1,17 +1,19 @@
 // Order legs (Dec 2026). The live book keeps each working order's legs as `key`
-// (`YYYYMMDD|strike|C|P`) and a signed quantity per lot, so the app can match an order
+// (the live book's key, `SPX 20270115 7460 C`) and a signed quantity per lot, so the app can match an order
 // to the ticket it belongs to — by legs, not by tag: a roll keeps the strikes and only
 // the expiry moves, so the old and new targets share any strike-only tag.
 
+import { liveKey } from './liveBook.js';
+
 const rightOf = r => String(r || '').toUpperCase()[0];
 
-/** TWS option contract → `YYYYMMDD|strike|C`. */
+/** TWS option contract → the live book's key, `SPX 20270115 7460 C` (underlying included). */
 export function legKeyOfContract(c) {
   if (!c) return null;
   const exp = String(c.lastTradeDateOrContractMonth || '').slice(0, 8);
   const k = Number(c.strike);
   const r = rightOf(c.right);
-  return exp && k > 0 && (r === 'C' || r === 'P') ? `${exp}|${k}|${r}` : null;
+  return c.symbol && exp && k > 0 && (r === 'C' || r === 'P') ? liveKey(c.symbol, exp, k, r) : null;
 }
 
 /**

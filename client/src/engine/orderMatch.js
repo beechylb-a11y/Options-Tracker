@@ -1,4 +1,5 @@
 import { matchAccount } from '../utils/capital';
+import { liveKey } from '../live/liveStore';
 import { comboTick } from './ticks';
 // TWS orders ↔ tickets (Dec 2026).
 //
@@ -8,15 +9,17 @@ import { comboTick } from './ticks';
 // the order fills (a closing order on a short call reads +1 there); ticket legs are the
 // position held per lot (short −1). A closing order's legs are the ticket's, negated.
 
-const DONE = /^(Filled|Cancelled|ApiCancelled)$/;
-const live = o => o && !DONE.test(o.status || '') && Array.isArray(o.legs) && o.legs.length;
+const DONE = /^(Filled|Cancelled|ApiCancelled|PendingCancel)$/;
+// Inactive = rejected by TWS — unless the bridge staged it (an untransmitted order may report so).
+const live = o => o && !DONE.test(o.status || '') && !(o.status === 'Inactive' && !o.staged) && Array.isArray(o.legs) && o.legs.length;
 const sameLegs = (a, b) => {
   if (a.length !== b.length) return false;
   const m = new Map(a.map(l => [l.key, l.qty]));
   return b.every(l => m.get(l.key) === l.qty);
 };
 const negate = legs => legs.map(l => ({ key: l.key, qty: -l.qty }));
-const acctOk = (o, acct) => !o.account || !acct || String(o.account) === String(acct);
+// Fail closed: an order matches a ticket only when both name the same account.
+const acctOk = (o, acct) => !!o.account && !!acct && String(o.account) === String(acct);
 const r2 = x => Math.round(x * 100) / 100;
 
 /** The ticket's closing order, if one is resting in TWS. */
@@ -31,14 +34,18 @@ export function closingOrderOf(ticket, orders) {
  * @returns { status: 'none'|'staged'|'working'|'wrong-size'|'wrong-price', order, fix, mine }
  */
 export function targetStatus(ticket, { orders = [], clientId } = {}) {
+  if (!ticket || !ticket.account) return { status: 'no-account', order: null, fix: null, mine: false };
   const order = closingOrderOf(ticket, orders);
   if (!order) return { status: 'none', order: null, fix: null, mine: false };
   const mine = clientId != null && Number(order.clientId) === Number(clientId);
   const tick = ticket.tick || 0.01;
-  const size = Number(order.remaining) > 0 ? Number(order.remaining) : Number(order.totalQty);
+  // Size = what is still to fill; an amend sets the order's TOTAL, so add back what filled.
+  const total = Number(order.totalQty) || 0;
+  const filled = order.filled != null ? Number(order.filled) || 0 : (Number(order.remaining) > 0 ? total - Number(order.remaining) : 0);
+  const size = Number(order.remaining) > 0 ? Number(order.remaining) : total - filled;
   let status = order.staged ? 'staged' : 'working', fix = null;
   if (ticket.qtyOpen > 0 && size !== ticket.qtyOpen) {
-    status = 'wrong-size'; fix = { kind: 'amend', field: 'totalQuantity', to: ticket.qtyOpen };
+    status = 'wrong-size'; fix = { kind: 'amend', field: 'totalQuantity', to: filled + ticket.qtyOpen };
   } else if (ticket.targetPrice != null && Math.abs(Math.abs(Number(order.lmtPrice)) - ticket.targetPrice) > tick + 1e-9) {
     status = 'wrong-price'; fix = { kind: 'amend', field: 'lmtPrice', to: r2(Math.round(ticket.targetPrice / tick) * tick) };
   }
@@ -52,9 +59,17 @@ export function targetStatus(ticket, { orders = [], clientId } = {}) {
 export function strayOrders(tickets, { orders = [], positions = [], clientId } = {}) {
   const claimed = new Set((tickets || []).map(t => closingOrderOf(t, orders)).filter(Boolean).map(o => o.orderId));
   const heldQty = (acct, key) => (positions || [])
-    .filter(p => p.key === key && (!acct || String(p.account) === String(acct))).reduce((a, p) => a + Number(p.qty || 0), 0);
+    .filter(p => p.key === key && String(p.account) === String(acct)).reduce((a, p) => a + Number(p.qty || 0), 0);
+  const byId = new Map((orders || []).map(o => [Number(o.orderId), o]));
+  // Only closing orders can be strays: a bracket target whose entry has filled (the entry
+  // is gone from the book or reads Filled), or a target the app staged ('SB T<n> …').
+  // A resting entry and its bracket child have unheld legs too, and are left alone.
+  const closingKind = o => {
+    if (Number(o.parentId) > 0) { const par = byId.get(Number(o.parentId)); return !par || par.status === 'Filled'; }
+    return /^SB T\d+ /.test(String(o.ref || ''));
+  };
   return (orders || [])
-    .filter(o => live(o) && !claimed.has(o.orderId) && o.legs.every(l => heldQty(o.account, l.key) === 0))
+    .filter(o => live(o) && !o.staged && !!o.account && !claimed.has(o.orderId) && closingKind(o) && o.legs.every(l => heldQty(o.account, l.key) === 0))
     .map(o => {
       const mine = clientId != null && Number(o.clientId) === Number(clientId);
       return { order: o, fix: mine ? { kind: 'cancel' } : null, mine };
@@ -98,7 +113,7 @@ export function orderTicketOf(row, { accounts = [], sessionAccounts = [] } = {})
     ref: or.ticketRef != null ? or.ticketRef : null,
     account: twsAccountFor(or.account, accounts, sessionAccounts),
     underlying: String(row.t.underlying || '').toUpperCase(),
-    legs: row.legs.map(l => ({ key: `${l.expiry}|${Number(l.strike)}|${String(l.right).toUpperCase()[0]}`, qty: Number(l.qty) })),
+    legs: row.legs.map(l => ({ key: liveKey(row.t.underlying, l.expiry, l.strike, l.right), qty: Number(l.qty) })),
     qtyOpen: q, isCredit: !!m.isCredit, targetPrice, tick, entry, width,
   };
 }

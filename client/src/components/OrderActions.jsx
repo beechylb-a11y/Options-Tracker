@@ -12,6 +12,7 @@ const C = { green: 'var(--c-3fb950)', red: 'var(--c-f85149)', amber: 'var(--c-e3
 const STATUS = {
   none: ['no target in TWS', C.grey], staged: ['staged — transmit in TWS', C.blue], working: ['working', C.green],
   'wrong-size': ['wrong size', C.amber], 'wrong-price': ['wrong price', C.amber], 'legs-not-held': ['legs not held', C.red],
+  'no-account': ['TWS account not linked — set it in Settings › Accounts', C.grey],
 };
 const f2 = x => (Number.isFinite(Number(x)) ? Math.abs(Number(x)).toFixed(2) : '—');
 const isPaper = acct => /^DU/i.test(String(acct || ''));
@@ -29,6 +30,15 @@ export function noteLine(orderId, fix, order, d = new Date()) {
   const old = fix.field === 'lmtPrice' ? f2(order.lmtPrice) : String(order.totalQty);
   const to = fix.field === 'lmtPrice' ? f2(fix.to) : String(fix.to);
   return `TWS order ${orderId} amended ${fix.field} ${old} → ${to} ${etStamp(d)} ET`;
+}
+
+/** Add a line to a ticket's Notes, re-reading them first so nothing written since is lost. */
+export async function appendTicketNote(rowIndex, line) {
+  const ds = await Promise.resolve().then(() => api.getDecisions()).catch(() => null);
+  const d = (ds || []).find(x => Number(x._rowIndex) === Number(rowIndex));
+  if (!d) throw new Error(`ticket ${rowIndex} not found — note not saved`);
+  const notes = String(d.Notes || '');
+  return api.updateTicketNotes(rowIndex, notes ? `${notes}\n${line}` : line);
 }
 
 function orderText(o) {
@@ -56,9 +66,12 @@ export function OrderRow({ status, order, fix, mine, bounds, onLogged }) {
       const r = await fetch(`${bridgeUrl}/api/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) throw new Error(j.error || `bridge said ${r.status}`);
-      const line = noteLine(order.orderId, f, order);
+      // The bridge answers ok:false when TWS has not confirmed within 5 s: say so, and mark the note.
+      const confirmed = j.ok !== false;
+      const line = noteLine(order.orderId, f, order) + (confirmed ? '' : ' (unconfirmed)');
       if (onLogged) await onLogged(line);
-      setMsg({ ok: true, text: f.kind === 'cancel' ? (j.status || 'cancelled') : (j.transmitted ? 'amended in TWS' : 'amended — staged, transmit in TWS') });
+      setMsg({ ok: confirmed, text: !confirmed ? 'Sent — TWS has not confirmed yet. Check the order in TWS.'
+        : f.kind === 'cancel' ? (j.status || 'cancelled') : 'amended in TWS' });
       setSheet(null);
     } catch (e) {
       setMsg({ ok: false, text: e.message });
@@ -115,7 +128,7 @@ export default function OrderActions({ ticket, notes = '', rowIndex }) {
   const env = useOrderEnv();
   const r = targetStatus(ticket, env);
   const bounds = { side: ticket.isCredit ? 'credit' : 'debit', entry: ticket.entry, width: ticket.width };
-  const onLogged = rowIndex != null ? line => api.updateTicketNotes(rowIndex, notes ? `${notes}\n${line}` : line) : null;
+  const onLogged = rowIndex != null ? line => appendTicketNote(rowIndex, line) : null;
   return <OrderRow status={r.status} order={r.order} fix={r.fix} mine={r.mine} bounds={bounds} onLogged={onLogged} />;
 }
 
@@ -125,7 +138,7 @@ export function StrayOrders({ tickets, onlyKeys = null, notes = '', rowIndex }) 
   let strays = strayOrders(tickets, env);
   if (onlyKeys) strays = strays.filter(s => s.order.legs.some(l => onlyKeys.includes(l.key)));
   if (!strays.length) return null;
-  const onLogged = rowIndex != null ? line => api.updateTicketNotes(rowIndex, notes ? `${notes}\n${line}` : line) : null;
+  const onLogged = rowIndex != null ? line => appendTicketNote(rowIndex, line) : null;
   return (
     <div data-testid="stray-orders">
       {strays.map(s => <OrderRow key={s.order.orderId} status="legs-not-held" order={s.order} fix={s.fix} mine={s.mine} onLogged={onLogged} />)}
@@ -136,6 +149,12 @@ export function StrayOrders({ tickets, onlyKeys = null, notes = '', rowIndex }) 
 /** After a roll is logged: offer to stage the new ticket's profit target (GTC, not transmitted). */
 export function StageTargetOffer({ body, onDone }) {
   const [st, setSt] = useState(null);
+  const { status } = useLiveConnection();
+  // Only a bridge that knows kind 'target' may stage it: an older one would stage it as an
+  // ENTRY (a sell to open). The new bridge reports its client id; the old one does not.
+  const capable = status && status.clientId != null;
+  const why = !capable ? 'Update the bridge first (git pull on the Mac and restart it) — then stage the target from the card.'
+    : !body.account ? "This ticket's account isn't linked to a TWS account in this login — set it in Settings › Accounts." : null;
   let bridgeUrl = '';
   try { bridgeUrl = (localStorage.getItem('bridgeUrl') || '').replace(/\/+$/, ''); } catch (e) { /* private mode */ }
   async function send() {
@@ -144,6 +163,7 @@ export function StageTargetOffer({ body, onDone }) {
       const r = await fetch(`${bridgeUrl}/api/stage-order`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'ngrok-skip-browser-warning': '1' }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.staged) throw new Error(j.error || `bridge said ${r.status}`);
+      if (j.kind !== 'target') throw new Error(`The bridge staged this, but not as a target — delete order ${(j.ids || []).join(', ')} in TWS, then update the bridge`);
       setSt({ ok: `Staged, not transmitted (order ${(j.ids || []).join(', ')}) — transmit it in TWS.` });
     } catch (e) { setSt({ err: e.message }); }
   }
@@ -155,9 +175,10 @@ export function StageTargetOffer({ body, onDone }) {
         Stage the new target · <span className="mono">{body.side === 'credit' ? 'BUY' : 'SELL'} {body.lots} @ {f2(body.price)} GTC</span>
         {body.account ? <span style={{ color: C.grey }}> · {body.account}</span> : null}</div>
       <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-        {bridgeUrl && !(st && st.ok) && <button data-testid="target-stage" style={btn(C.blue)} disabled={st && st.busy} onClick={send}>{st && st.busy ? 'Staging…' : 'Stage in TWS'}</button>}
+        {bridgeUrl && !why && !(st && st.ok) && <button data-testid="target-stage" style={btn(C.blue)} disabled={st && st.busy} onClick={send}>{st && st.busy ? 'Staging…' : 'Stage in TWS'}</button>}
         <button data-testid="target-done" style={btn(C.grey)} onClick={onDone}>Done</button>
       </div>
+      {why && <div style={{ fontSize: 12, color: C.amber, marginTop: 6 }}>{why}</div>}
       {st && st.ok && <div style={{ fontSize: 12, color: C.green, marginTop: 6 }}>{st.ok}</div>}
       {st && st.err && <div style={{ fontSize: 12, color: C.red, marginTop: 6 }}>Not staged: {st.err}</div>}
     </div>

@@ -13,9 +13,9 @@ describe('order legs from a TWS contract', () => {
     expect(comboLegsOf(bag, map)).toBeNull();
   });
   it('reads a single option as one leg', () => {
-    const opt = { secType: 'OPT', lastTradeDateOrContractMonth: '20270115', strike: 7460, right: 'C' };
-    expect(comboLegsOf(opt, map)).toEqual([{ key: '20270115|7460|C', qty: 1 }]);
-    expect(legKeyOfContract({ lastTradeDateOrContractMonth: '20270115', strike: 7460, right: 'CALL' })).toBe('20270115|7460|C');
+    const opt = { secType: 'OPT', symbol: 'SPX', lastTradeDateOrContractMonth: '20270115', strike: 7460, right: 'C' };
+    expect(comboLegsOf(opt, map)).toEqual([{ key: 'SPX 20270115 7460 C', qty: 1 }]);
+    expect(legKeyOfContract({ symbol: 'SPX', lastTradeDateOrContractMonth: '20270115', strike: 7460, right: 'CALL' })).toBe('SPX 20270115 7460 C');
   });
   it('a SELL order flips the legs into the position change if it fills', () => {
     const legs = [{ key: 'a', qty: 1 }, { key: 'b', qty: -1 }];

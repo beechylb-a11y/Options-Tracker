@@ -120,7 +120,7 @@ export function rollOrderText({ underlying, legs, price, limit, lots }) {
  * both expiries; the limit + = credit, − = debit. Never transmitted (the bridge sets that).
  * @returns body | { error }
  */
-export function rollStageBody({ underlying, legs, limit, account, orderRef }) {
+export function rollStageBody({ underlying, legs, limit, lots: lotsRolled, account, orderRef }) {
   const net = netRollLegs(legs || []);
   if (!net.length) return { error: 'Nothing moves — no roll to stage' };
   if (net.length > 4) return { error: 'TWS combos take up to 4 legs — roll each side, or key it by hand' };
@@ -130,7 +130,8 @@ export function rollStageBody({ underlying, legs, limit, account, orderRef }) {
   return {
     kind: 'roll', underlying: String(underlying || '').toUpperCase(), lots,
     legs: net.map(l => ({ strike: Number(l.strike), right: l.right, qty: (l.action === 'BUY' ? 1 : -1) * (l.qty / lots), expiry: String(l.expiry) })),
-    side: lim > 0 ? 'credit' : 'debit', entry: Math.abs(lim),
+    // The limit is per lot rolled; TWS prices one combo (the ratio) — same scale as rollOrderText.
+    side: lim > 0 ? 'credit' : 'debit', entry: Math.round(Math.abs(lim) * (lotsRolled || lots) / lots * 100) / 100,
     ...(account ? { account } : {}), ...(orderRef ? { orderRef } : {}),
   };
 }

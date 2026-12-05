@@ -47,8 +47,8 @@ describe('stage a stand-alone target', () => {
 
 describe('held check', () => {
   const legs = [{ strike: 7460, right: 'C', qty: -1, expiry: '20270115' }, { strike: 7625, right: 'C', qty: 1, expiry: '20270115' }];
-  const pos = acct => [{ account: acct, key: '20270115|7460|C', qty: -1 }, { account: acct, key: '20270115|7625|C', qty: 1 }];
-  it('passes when the account holds enough', () => expect(heldCheck(legs, pos('DU1'), 'DU1', 1)).toBeNull());
-  it('names how many are held when short', () => expect(heldCheck(legs, pos('DU1'), 'DU1', 2)).toBe('Only 1 held on these legs in DU1'));
-  it('another account holding the legs does not count', () => expect(heldCheck(legs, pos('U9'), 'DU1', 1)).toBe('Only 0 held on these legs in DU1'));
+  const pos = acct => [{ account: acct, key: 'SPX 20270115 7460 C', qty: -1 }, { account: acct, key: 'SPX 20270115 7625 C', qty: 1 }];
+  it('passes when the account holds enough', () => expect(heldCheck(legs, pos('DU1'), 'DU1', 1, 'SPX')).toBeNull());
+  it('names how many are held when short', () => expect(heldCheck(legs, pos('DU1'), 'DU1', 2, 'SPX')).toBe('Only 1 held on these legs in DU1'));
+  it('another account holding the legs does not count', () => expect(heldCheck(legs, pos('U9'), 'DU1', 1, 'SPX')).toBe('Only 0 held on these legs in DU1'));
 });

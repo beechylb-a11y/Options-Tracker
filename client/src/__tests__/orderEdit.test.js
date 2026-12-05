@@ -37,11 +37,11 @@ describe('amend guardrails', () => {
   it('price must be on the grid', () => {
     expect(amendCheck({ ...base, order: order(), change: { lmtPrice: 36.57 } }).error).toBe('Price must be on the 0.05 grid');
   });
-  it('a staged (not sent) order is re-staged, not sent', () => {
-    expect(amendCheck({ ...base, order: order({ staged: true }), change: { lmtPrice: 36.55 } })).toMatchObject({ ok: true, transmit: false });
+  it('an order the app staged is changed in TWS, never re-placed (review, 5 Dec)', () => {
+    expect(amendCheck({ ...base, order: order({ staged: true }), change: { lmtPrice: 36.55 } }).error).toBe('Staged by the app and not confirmed as transmitted — change it in TWS');
   });
-  it('an opening order is re-staged, never sent', () => {
+  it('a working opening order is not changed from the app', () => {
     const open = order({ legs: [{ key: '20270219|7460|C', qty: -1 }, { key: '20270219|7625|C', qty: 1 }], action: 'SELL' });
-    expect(amendCheck({ ...base, intent: 'open', order: open, change: { lmtPrice: 5 } })).toMatchObject({ ok: true, transmit: false });
+    expect(amendCheck({ ...base, intent: 'open', order: open, change: { lmtPrice: 5 } }).error).toBe('A working entry can’t be changed from the app — cancel it and stage it again');
   });
 });

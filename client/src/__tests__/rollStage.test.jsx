@@ -41,7 +41,10 @@ describe('roll staging helpers', () => {
 });
 
 const T76 = { _rowIndex: 76, Timestamp: '2026-11-24T16:00:00Z', Notes: 'Legs: -1 7460C 20270108 / +1 7625C 20270108' };
-vi.mock('../utils/api', () => ({ api: { getDecisions: () => Promise.resolve([T76]), updateTicketNotes: () => Promise.resolve({ ok: true }) } }));
+vi.mock('../utils/api', () => ({ api: { getDecisions: vi.fn(() => Promise.resolve([T76])), updateTicketNotes: vi.fn(() => Promise.resolve({ ok: true })) } }));
+import { api } from '../utils/api';
+import { setAccountsList } from '../utils/accountColors';
+setAccountsList([{ id: 'p1', name: 'PaperTrade' }]);
 import RollOrderPanel from '../components/RollOrderPanel';
 
 describe('roll panel stages the roll', () => {
@@ -64,7 +67,34 @@ describe('roll panel stages the roll', () => {
   });
   afterEach(() => { cleanup(); localStorage.clear(); vi.useRealTimers(); });
 
+  it('no linked TWS account: the roll is not staged, and orders in other accounts are not listed', async () => {
+    liveStore.applySnapshot({ seq: 1, status: { connected: true, clientId: 99 }, session: { accounts: ['U9'] }, quotes: {}, positions: [],
+      orders: [{ orderId: 30, symbol: 'SPX', account: 'U9', clientId: 99, status: 'Submitted', action: 'BUY', totalQty: 1, lmtPrice: 25.8,
+        legs: [{ key: 'SPX 20270108 7460 C', qty: 1 }, { key: 'SPX 20270108 7625 C', qty: -1 }] }] });
+    const pos = { ticketRef: 76, timestamp: T76.Timestamp, underlying: 'SPX', legs: '7460 / 7625', strategy: 'Credit spread', qtyOpen: 1, isCredit: true, account: 'p1' };
+    render(<RollOrderPanel pos={pos} roll={{ strikes: ['7460', '7625'], expiry: '2027-01-15' }} oldStrikes={[7460, 7625]} lots={1} tick={0.05} />);
+    await waitFor(() => expect(screen.getByTestId('roll-limit').value).not.toBe(''), { timeout: 3000 });
+    expect(screen.queryByTestId('roll-stage')).toBeNull();
+    expect(screen.getByTestId('roll-stage-off').textContent).toMatch(/isn't linked to a TWS account/);
+    expect(screen.queryByTestId('order-row')).toBeNull();
+  });
+
+  it('the old target in the ticket’s account is listed; cancelling it notes the ticket being rolled', async () => {
+    liveStore.applySnapshot({ seq: 1, status: { connected: true, clientId: 99 }, session: { accounts: ['DUQ739754'] }, quotes: {}, positions: [],
+      orders: [{ orderId: 30, symbol: 'SPX', account: 'DUQ739754', clientId: 99, status: 'Submitted', action: 'BUY', totalQty: 1, lmtPrice: 25.8,
+        legs: [{ key: 'SPX 20270108 7460 C', qty: 1 }, { key: 'SPX 20270108 7625 C', qty: -1 }] }] });
+    const pos = { ticketRef: 76, timestamp: T76.Timestamp, underlying: 'SPX', legs: '7460 / 7625', strategy: 'Credit spread', qtyOpen: 1, isCredit: true, account: 'p1' };
+    render(<RollOrderPanel pos={pos} roll={{ strikes: ['7460', '7625'], expiry: '2027-01-15' }} oldStrikes={[7460, 7625]} lots={1} tick={0.05} />);
+    await waitFor(() => expect(screen.getByTestId('order-row')).toBeTruthy(), { timeout: 3000 });
+    fireEvent.click(screen.getByTestId('order-cancel'));
+    fireEvent.click(screen.getByTestId('order-confirm'));
+    await waitFor(() => expect(api.updateTicketNotes).toHaveBeenCalled());
+    expect(api.updateTicketNotes.mock.calls[0][0]).toBe(76);
+    expect(api.updateTicketNotes.mock.calls[0][1]).toMatch(/TWS order 30 cancelled/);
+  });
+
   it('Stage roll in TWS posts the roll combo at the limit, untransmitted', async () => {
+    liveStore.applySnapshot({ seq: 1, status: { connected: true, clientId: 99 }, session: { accounts: ['DUQ739754'] }, quotes: {}, positions: [], orders: [] });
     const pos = { ticketRef: 76, timestamp: T76.Timestamp, underlying: 'SPX', legs: '7460 / 7625', strategy: 'Credit spread', qtyOpen: 1, isCredit: true, account: 'p1' };
     render(<RollOrderPanel pos={pos} roll={{ strikes: ['7460', '7625'], expiry: '2027-01-15' }} oldStrikes={[7460, 7625]} lots={1} tick={0.05} />);
     await waitFor(() => expect(screen.getByTestId('roll-limit').value).not.toBe(''), { timeout: 3000 });
@@ -72,7 +102,7 @@ describe('roll panel stages the roll', () => {
     fireEvent.click(screen.getByTestId('roll-stage'));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0].url).toBe('http://bridge/api/stage-order');
-    expect(posts[0].body).toMatchObject({ kind: 'roll', side: 'credit', entry: 4.5, lots: 1, orderRef: 'SB T76 SPX 7460/7625 0115' });
+    expect(posts[0].body).toMatchObject({ kind: 'roll', side: 'credit', entry: 4.5, lots: 1, account: 'DUQ739754', orderRef: 'SB T76 SPX 7460/7625 0115' });
     expect(posts[0].body.legs.map(l => l.expiry)).toEqual(['20270108', '20270108', '20270115', '20270115']);
     await waitFor(() => expect(screen.getByTestId('roll-staged').textContent).toMatch(/transmit it in TWS/));
   });
@@ -80,6 +110,7 @@ describe('roll panel stages the roll', () => {
 
 import { newTargetBody } from '../engine/rollOrder';
 import { StageTargetOffer } from '../components/OrderActions';
+import { liveStore } from '../live/liveStore';
 
 describe('after a roll is logged: stage the new target', () => {
   it('builds a GTC closing order on the new legs at the 50% target', () => {
@@ -92,8 +123,9 @@ describe('after a roll is logged: stage the new target', () => {
   it('the offer posts the target when asked, and Done closes without sending', async () => {
     localStorage.setItem('bridgeUrl', 'http://bridge');
     const sent = [];
-    global.fetch = vi.fn((url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, staged: true, ids: [9] }) }); });
-    const body = { kind: 'target', underlying: 'SPX', lots: 1, side: 'credit', price: 36.55, entry: 73.1, tif: 'GTC', legs: [] };
+    global.fetch = vi.fn((url, init) => { sent.push({ url, body: JSON.parse(init.body) }); return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, staged: true, kind: 'target', ids: [9] }) }); });
+    liveStore.applySnapshot({ seq: 1, status: { connected: true, clientId: 99 }, session: { accounts: ['DU1'] }, quotes: {}, positions: [], orders: [] });
+    const body = { kind: 'target', underlying: 'SPX', lots: 1, side: 'credit', price: 36.55, entry: 73.1, tif: 'GTC', legs: [], account: 'DU1' };
     const onDone = vi.fn();
     render(<StageTargetOffer body={body} onDone={onDone} />);
     expect(screen.getByTestId('target-offer').textContent).toMatch(/BUY 1 @ 36\.55 GTC/);

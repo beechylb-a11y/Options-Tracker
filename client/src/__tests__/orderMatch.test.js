@@ -11,7 +11,7 @@ const order = o => ({ orderId: 41, symbol: 'SPX', account: 'DU1', clientId: 99, 
 
 describe('target status of a ticket', () => {
   it('roll: the old 8 Jan target is not this ticket’s and is a stray to cancel', () => {
-    const old = order({ orderId: 30, legs: closeLegs('20270108'), lmtPrice: 25.8 });
+    const old = order({ orderId: 30, legs: closeLegs('20270108'), lmtPrice: 25.8, ref: 'SB T76 SPX 7460/7625 0108' });
     const env = { orders: [old], positions: posNew, clientId: 99 };
     expect(targetStatus(ticket, env)).toMatchObject({ status: 'none', order: null });
     const strays = strayOrders([ticket], env);

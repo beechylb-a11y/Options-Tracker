@@ -1,3 +1,4 @@
+import { liveKey } from './liveBook.js';
 // ── Stage an entry + profit target in TWS, untransmitted (Nov 2026) ──
 //
 // The exit plan's "Stage in TWS" button. The bridge builds the trade as ONE combo
@@ -93,17 +94,19 @@ const expLabel = y => `${+String(y).slice(6, 8)} ${MON3[+String(y).slice(4, 6) -
 /**
  * Is the position held, in this account, for `lots` closing contracts? (Dec 2026)
  * @param legs      the position per lot [{ strike, right, qty (short −), expiry }]
- * @param positions live book positions [{ account, key, qty }]
+ * @param positions live book positions [{ account, key (liveKey), qty }]
+ * @param underlying the symbol the keys carry (SPX)
  * @returns null when held, else the reason
  */
-export function heldCheck(legs, positions, account, lots) {
+export function heldCheck(legs, positions, account, lots, underlying) {
+  if (!account) return 'No TWS account for this ticket';
   const n = Math.min(...(legs || []).map(l => {
-    const key = `${String(l.expiry)}|${Number(l.strike)}|${String(l.right).toUpperCase()[0]}`;
+    const key = liveKey(underlying, String(l.expiry), Number(l.strike), String(l.right));
     const pos = (positions || []).filter(x => String(x.account) === String(account) && x.key === key).reduce((a, x) => a + Number(x.qty || 0), 0);
     const per = Number(l.qty);
     return per && Math.sign(pos) === Math.sign(per) ? Math.floor(Math.abs(pos) / Math.abs(per)) : 0;
   }));
-  return n >= lots ? null : `Only ${Math.max(0, n)} held on these legs in ${account}`;
+  return Number.isFinite(n) && n >= lots ? null : `Only ${Number.isFinite(n) ? Math.max(0, n) : 0} held on these legs in ${account}`;
 }
 
 export function buildStage(p) {

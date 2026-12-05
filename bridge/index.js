@@ -17,7 +17,7 @@ import { daysBetween, nyToday, addDays, nearestExpiry, fridayNear, nearestStrike
 import { groupIntoStructures, legPerShare } from './structures.js';
 import { earningsBetween } from './earnings.js';
 import { comboLegsOf, orderLegsSigned, legKeyOfContract } from './orderLegs.js';
-import { amendCheck } from './orderEdit.js';
+import { amendCheck, stagedIdsOf, isOrderWarning } from './orderEdit.js';
 import { buildStage, whatIfSummary, excessAfter, heldCheck, comboTick } from './stageOrder.js';
 import { completedRecord, isFilled, withLegs } from './completedOrders.js';
 import { SUMMARY_TAGS, foldSummary } from './accountSummary.js';
@@ -2267,7 +2267,8 @@ function waitOrder(id, test, ms = 5000) {
     const finish = v => { if (done) return; done = true; ib.removeListener(EventName.orderStatus, onSt); ib.removeListener(EventName.openOrder, onOpen); ib.removeListener(EventName.error, onErr); resolve(v); };
     const onSt = (oid, status) => { if (Number(oid) === Number(id) && test({ status })) finish({ status }); };
     const onOpen = (oid, c, o, st) => { if (Number(oid) === Number(id) && test({ order: o, status: st && st.status })) finish({ order: o, status: st && st.status }); };
-    const onErr = (err, code, reqId) => { if (Number(reqId) === Number(id) && !(code >= 2100 && code < 2200) && code !== 202) finish({ error: `${code}: ${(err && err.message) || err}` }); };
+    // 202 is TWS confirming a cancel; 399 / 21xx come with a good order.
+    const onErr = (err, code, reqId) => { if (Number(reqId) === Number(id) && !isOrderWarning(code) && code !== 202) finish({ error: `${code}: ${(err && err.message) || err}` }); };
     ib.on(EventName.orderStatus, onSt); ib.on(EventName.openOrder, onOpen); ib.on(EventName.error, onErr);
     setTimeout(() => finish({ timeout: true }), ms);
   });
@@ -2303,7 +2304,7 @@ app.post('/api/amend-order', async (req, res) => {
     const change = {};
     if (b.lmtPrice != null) change.lmtPrice = Number(b.lmtPrice);
     if (b.totalQuantity != null) change.totalQuantity = Number(b.totalQuantity);
-    const chk = amendCheck({ order: o, raw: orderRaw.get(id), positions: book.snapshot().positions, change, clientId: CLIENT_ID,
+    const chk = amendCheck({ order: o, parent: Number(o.parentId) > 0 ? bookOrder(o.parentId) : null, raw: orderRaw.get(id), positions: book.snapshot().positions, change, clientId: CLIENT_ID,
       tick: comboTick(o.symbol), bounds: b.bounds || {}, intent: b.intent || 'close' });
     if (chk.error) return res.status(400).json({ error: chk.error });
     const { contract } = orderRaw.get(id);
@@ -2393,8 +2394,8 @@ app.post('/api/stage-order', async (req, res) => {
     // A stand-alone target closes a position: refuse it unless that account holds the legs
     // (a closing order on legs not held would open a position). (Dec 2026)
     if (p.kind === 'target') {
-      const acct = p.account || session.accounts[0] || '';
-      const why = heldCheck(p.legs, book.snapshot().positions, acct, Math.round(Number(p.lots)) || 1);
+      // No fallback to the login's first account: the ticket's own account or nothing.
+      const why = heldCheck(p.legs, book.snapshot().positions, p.account || '', Math.round(Number(p.lots)) || 1, u);
       if (why) return res.status(400).json({ error: why });
     }
     const resolved = await resolveCombo(u, plan, p.legs);
@@ -2426,7 +2427,7 @@ app.post('/api/stage-order', async (req, res) => {
       midAtSend: atSend ? atSend.mid : null, spreadAtSend: atSend ? atSend.spread : null, limit: plan.parent.lmtPrice,
     };
     writeJson(STAGED_FILE, stagedReg);
-    res.json({ ok: true, staged: true, transmitted: false, ids, parentId: ids[0], summary: plan.summary, entryTif: plan.entryTif,
+    res.json({ ok: true, staged: true, transmitted: false, kind: p.kind === 'roll' || p.kind === 'target' ? p.kind : 'entry', ids, parentId: ids[0], summary: plan.summary, entryTif: plan.entryTif,
       cancelAt: plan.cancelAt || null, account: p.account || null,
       midAtSend: atSend ? atSend.mid : null, spreadAtSend: atSend ? atSend.spread : null, quoteDelayed: atSend ? atSend.delayed : null });
   } catch (e) {
@@ -2997,7 +2998,7 @@ function liveOnConnect() {
       clientId: order && order.clientId != null ? Number(order.clientId) : undefined,
       permId: order && order.permId ? Number(order.permId) : undefined,
       account: (order && order.account) || undefined,
-      staged: !!stagedReg[orderId] && !/^(Submitted|PreSubmitted|Filled)$/.test((state && state.status) || '') });
+      staged: stagedIdsOf(stagedReg).has(Number(orderId)) && !/^(Submitted|Filled)$/.test((state && state.status) || '') });
     setOrderLegs(orderId, contract, order);
   });
   ib.on(EventName.orderStatus, (orderId, status, filled, remaining, avgFillPrice) => {

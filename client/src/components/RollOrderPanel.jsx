@@ -7,7 +7,8 @@ import { buildRollOrder, priceRollOrder, rollOrderText, fmtExp, rollStageBody } 
 import { orderRefFor, twsAccountFor } from '../engine/orderMatch';
 import { getAccountsList } from '../utils/accountColors';
 import { useLiveConnection, useLiveOrders } from '../live/useLive';
-import { OrderRow } from './OrderActions';
+import { OrderRow, appendTicketNote } from './OrderActions';
+import { liveKey } from '../live/liveStore';
 
 // ── The roll order, ready to place (Oct 2026) ──
 // The legs that move, each with its action, live bid / ask / mid, the price of the
@@ -185,12 +186,15 @@ export default function RollOrderPanel({ pos, roll, oldStrikes, lots, tick = 0.0
           // Stage it in TWS (Dec 2026): one combo at the limit, never transmitted.
           const newExp = String(roll.expiry || '').replace(/-/g, '') || (order.legs.find(l => l.role === 'open') || {}).expiry || '';
           const acct = twsAccountFor(pos.account, getAccountsList(), (session && session.accounts) || []);
-          const body = rollStageBody({ underlying: pos.underlying, legs: order.legs, limit: lim, account: acct || undefined,
-            orderRef: orderRefFor(pos.ticketRef, pos.underlying, order.legs.filter(l => l.role === 'open').map(l => l.strike), newExp) });
+          // No linked TWS account → nothing is staged (TWS would use its default account).
+          const body = !acct ? { error: "This ticket's account isn't linked to a TWS account in this login — set it in Settings › Accounts" }
+            : rollStageBody({ underlying: pos.underlying, legs: order.legs, limit: lim, lots, account: acct,
+              orderRef: orderRefFor(pos.ticketRef, pos.underlying, order.legs.filter(l => l.role === 'open').map(l => l.strike), newExp) });
           // Working orders on the legs being closed — the old profit target. Once the roll
           // fills it would OPEN a position, so it is listed here to cancel.
-          const oldKeys = (oldLegs || []).map(l => `${l.expiry}|${Number(l.strike)}|${l.right}`);
-          const resting = (liveOrders || []).filter(o => o && !/^(Filled|Cancelled|ApiCancelled)$/.test(o.status || '') && Array.isArray(o.legs)
+          const oldKeys = (oldLegs || []).map(l => liveKey(pos.underlying, l.expiry, l.strike, l.right));
+          const resting = !acct ? [] : (liveOrders || []).filter(o => o && String(o.account || '') === acct
+            && !/^(Filled|Cancelled|ApiCancelled|PendingCancel|Inactive)$/.test(o.status || '') && Array.isArray(o.legs)
             && o.legs.some(l => oldKeys.includes(l.key)) && !o.legs.some(l => !oldKeys.includes(l.key)));
           const clientId = liveStatus && liveStatus.clientId;
           async function send() {
@@ -207,7 +211,8 @@ export default function RollOrderPanel({ pos, roll, oldStrikes, lots, tick = 0.0
               {resting.length > 0 && (
                 <div style={{ marginBottom: 8 }}>
                   <div style={{ fontSize: 11.5, color: C.amber }}>Resting in TWS on the legs you're closing — once the roll fills it would open a position. Cancel it:</div>
-                  {resting.map(o => <OrderRow key={o.orderId} status="working" order={o} fix={null} mine={clientId != null && Number(o.clientId) === Number(clientId)} />)}
+                  {resting.map(o => <OrderRow key={o.orderId} status="working" order={o} fix={null} mine={clientId != null && Number(o.clientId) === Number(clientId)}
+                    onLogged={line => appendTicketNote(pos.ticketRef, line)} />)}
                 </div>
               )}
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
