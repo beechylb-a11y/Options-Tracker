@@ -245,7 +245,7 @@ export function RollBeforeAfter({ oldLegs, newLegs, spot, ncdOld, ncdNew }) {
             <line x1={X(spot)} x2={X(spot)} y1={10} y2={8 + rowH * 2 + 4} stroke={C.text} strokeWidth="1.5" strokeDasharray="3 3" />
             <circle cx={X(spot)} cy={8 + 18} r="5" fill={C.text} stroke={C.bg} strokeWidth="2" />
             <circle cx={X(spot)} cy={8 + rowH + 18} r="5" fill={C.text} stroke={C.bg} strokeWidth="2" />
-            <text x={X(spot)} y={H - 2} fontSize="10.5" fontWeight="800" textAnchor="middle" fill={C.text} fontFamily="JetBrains Mono,monospace">{spot}</text>
+            <text x={X(spot)} y={H - 2} fontSize="10.5" fontWeight="800" textAnchor="middle" fill={C.text} fontFamily="JetBrains Mono,monospace">{Number(spot).toFixed(2)}</text>
           </g>
         )}
       </svg>

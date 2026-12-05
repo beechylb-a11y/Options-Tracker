@@ -92,6 +92,12 @@ export default function OrderTicket(props) {
   return <OrderTicketBody {...props} position={resolved} />;
 }
 
+/** What the roll moves, said plainly (Dec 2026): rolling out in time changes no strike. */
+export function legsMovedLabel(changed, expiryMoves) {
+  if (!changed) return expiryMoves ? 'Legs — strikes unchanged · expiry moves' : 'Legs — old → new (nothing moves yet)';
+  return `Legs — old → new (${changed} strike${changed === 1 ? ' moves' : 's move'})`;
+}
+
 function OrderTicketBody({ position, onClose, onDone, initialTab }) {
   // A plan saved at entry carries its basis (e.g. a 0DTE fly planned on tastylive's
   // % of max profit); price its tranches on the same basis it was planned on.
@@ -836,7 +842,7 @@ function OrderTicketBody({ position, onClose, onDone, initialTab }) {
           </div>
 
           <div style={{ marginTop: 12 }}>
-            <label style={lbl}>Legs — old → new ({changedLegs} moved)</label>
+            <label style={lbl}>{legsMovedLabel(changedLegs, expiryMovesAll)}</label>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {oldStrikes.length === 0 && <span style={{ fontSize: 12.5, color: 'var(--c-d29922)' }}>No strikes on this ticket — type the new legs into the notes.</span>}
               {oldStrikes.map((s, i) => {
