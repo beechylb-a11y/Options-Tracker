@@ -42,8 +42,11 @@ export async function appendTicketNote(rowIndex, line) {
 }
 
 function orderText(o) {
-  const exps = [...new Set((o.legs || []).map(l => String(l.key).split('|')[0]))].map(y => `${+y.slice(6, 8)}/${+y.slice(4, 6)}`).join('+');
-  const ks = [...new Set((o.legs || []).map(l => Number(String(l.key).split('|')[1])))].sort((a, b) => a - b).join('/');
+  // Leg keys are the live book's: 'SPX 20270115 7460 C'.
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const parts = (o.legs || []).map(l => String(l.key).split(' '));
+  const exps = [...new Set(parts.map(p => p[1]).filter(Boolean))].sort().map(y => `${+y.slice(6, 8)} ${MON[+y.slice(4, 6) - 1]}`).join('+');
+  const ks = [...new Set(parts.map(p => Number(p[2])).filter(Number.isFinite))].sort((a, b) => a - b).join('/');
   return `${o.action || ''} ${o.totalQty || ''} ${o.symbol || ''} ${exps} ${ks} @ ${f2(o.lmtPrice)} ${o.tif || ''}`.replace(/\s+/g, ' ').trim();
 }
 

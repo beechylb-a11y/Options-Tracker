@@ -5,11 +5,11 @@ import { liveStore } from '../live/liveStore';
 import { api } from '../utils/api';
 import OrderActions, { StrayOrders } from '../components/OrderActions';
 
-const NEW = [{ key: '20270115|7460|C', qty: -1 }, { key: '20270115|7625|C', qty: 1 }];
+const NEW = [{ key: 'SPX 20270115 7460 C', qty: -1 }, { key: 'SPX 20270115 7625 C', qty: 1 }];
 const ticket = { ref: 83, account: 'DUQ739754', underlying: 'SPX', legs: NEW, qtyOpen: 1, isCredit: true, targetPrice: 36.55, tick: 0.05, entry: 73.1, width: 165 };
-const closeLegs = exp => [{ key: `${exp}|7460|C`, qty: 1 }, { key: `${exp}|7625|C`, qty: -1 }];
+const closeLegs = exp => [{ key: `SPX ${exp} 7460 C`, qty: 1 }, { key: `SPX ${exp} 7625 C`, qty: -1 }];
 const order = o => ({ orderId: 41, symbol: 'SPX', account: 'DUQ739754', clientId: 99, status: 'Submitted', action: 'BUY', totalQty: 1, lmtPrice: 36.4, legs: closeLegs('20270115'), ...o });
-const positions = [{ account: 'DUQ739754', key: '20270115|7460|C', qty: -1 }, { account: 'DUQ739754', key: '20270115|7625|C', qty: 1 }];
+const positions = [{ account: 'DUQ739754', key: 'SPX 20270115 7460 C', qty: -1 }, { account: 'DUQ739754', key: 'SPX 20270115 7625 C', qty: 1 }];
 const book = orders => liveStore.applySnapshot({ seq: 1, status: { connected: true, clientId: 99 }, quotes: {}, positions, orders });
 
 describe('OrderActions', () => {
@@ -30,6 +30,7 @@ describe('OrderActions', () => {
     fireEvent.click(screen.getByTestId('order-amend'));
     const sheet = screen.getByTestId('order-sheet');
     expect(sheet.textContent).toMatch(/36\.40 → 36\.55/);
+    expect(screen.getByTestId('order-row').textContent).toMatch(/BUY 1 SPX 15 Jan 7460\/7625 @ 36\.40/);
     expect(sheet.textContent).toMatch(/PAPER/);
     fireEvent.click(screen.getByTestId('order-confirm'));
     await waitFor(() => expect(api.updateTicketNotes).toHaveBeenCalled());
