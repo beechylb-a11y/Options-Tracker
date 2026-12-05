@@ -9,11 +9,9 @@ import { computeTrend, trendLabel } from '../engine/trend';
 import { matchTicketLegs, legsFromNotes, strategyName, parseStrikes } from '../utils/positionMatch';
 import { positionStrip, rollCandidates, planRoll } from '../engine/positionPlan';
 import { tradingSession, sessionDateOf } from '../engine/session';
-import { TicketOrderStatus } from './OrderActions';
+import { TicketOrdersPanel, useTicketOrders } from './OrderActions';
 import TradeDetail from './TradeDetail';
 import { storySteps, storyTotals, kpiTiles } from '../engine/checkupStory';
-import { useLiveOrders } from '../live/useLive';
-import { positionOrders } from '../engine/manageView';
 import { withEntryFill, loadPlan } from '../utils/ticketMath';
 import { ActionBadge, PnlMeter, fmtYmd as fmtYmdV, CushionGauge, ClockGauge, PriceMap, Triggers, reasonChips, Reasons, NextStep } from './CheckupVisual';
 
@@ -419,6 +417,7 @@ export function CheckupCard({ row, onAction }) {
   const reason = [rv.headline, why0].filter(Boolean).join(' · ');
   const act = ACTION_BTN(rv.action);
   const panel = k => ({ display: tab === k ? 'block' : 'none', marginTop: 12 });
+  const { fixes } = useTicketOrders(row);
   return (
     <div data-testid="checkup-card" data-action={rv.action}
       style={{ border: `1px solid var(--c-30363d)`, borderLeft: `5px solid ${tone.fg}`, borderRadius: 12, padding: 16, background: 'var(--c-0d1117)' }}>
@@ -457,7 +456,7 @@ export function CheckupCard({ row, onAction }) {
         {TABS.map(([k, name]) => (
           <button key={k} role="tab" aria-selected={tab === k} data-testid={`checkup-tab-${k}`} onClick={() => setTab(k)}
             style={{ padding: '5px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: tab === k ? 700 : 500,
-              background: tab === k ? 'var(--c-e6edf3)' : 'transparent', color: tab === k ? 'var(--c-0d1117)' : 'var(--c-8b949e)' }}>{name}</button>
+              background: tab === k ? 'var(--c-e6edf3)' : 'transparent', color: tab === k ? 'var(--c-0d1117)' : 'var(--c-8b949e)' }}>{k === 'orders' && fixes ? `${name} · ${fixes} to fix` : name}</button>
         ))}
       </div>
 
@@ -548,7 +547,7 @@ export function CheckupCard({ row, onAction }) {
 
       {/* Orders: this ticket's working orders in TWS */}
       <div data-testid="checkup-panel-orders" style={panel('orders')}>
-        <CardOrders row={row} />
+        <TicketOrdersPanel row={row} />
       </div>
 
       {spotStale && <div data-testid="stale-spot" style={{ marginTop: 8, fontSize: 12, color: 'var(--c-d29922)', display: 'flex', alignItems: 'center', gap: 5 }}>
@@ -568,20 +567,6 @@ function ACTION_BTN(a) {
   return null;
 }
 
-/** Working orders for this ticket, read-only (cancel / amend arrive with the orders branch). */
-function CardOrders({ row }) {
-  const orders = useLiveOrders();
-  const list = positionOrders(orders, { underlying: row.t.underlying, ticketRef: row.openRow && row.openRow.ticketRef });
-  if (!list.length) return <div style={{ fontSize: 12.5, color: 'var(--c-8b949e)' }}>No working orders in TWS on {row.t.underlying}.</div>;
-  return (
-    <div>
-      {list.map(o => (
-        <div key={o.orderId} className="mono" style={{ fontSize: 12.5, color: 'var(--c-c9d1d9)', padding: '4px 0', borderBottom: '1px solid var(--c-21262d)' }}>
-          {o.action} {o.totalQty} @ {Number(o.lmtPrice || 0).toFixed(2)} {o.tif || ''} · {o.status || ''}{o.ref ? ` · ${o.ref}` : ''}</div>
-      ))}
-    </div>
-  );
-}
 
 function Chip({ label, val, tone, tip }) {
   const c = tone ? TONE[tone] : TONE.grey;

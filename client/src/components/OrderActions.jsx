@@ -218,3 +218,33 @@ export function TargetPill({ row }) {
   const [label, col] = STATUS[r.status] || STATUS.none;
   return <span data-testid="board-target" style={{ marginLeft: 8, padding: '1px 7px', whiteSpace: 'nowrap', display: 'inline-block', borderRadius: 5, fontSize: 11, fontWeight: 700, color: col, border: `1px solid ${col}` }}>{label}</span>;
 }
+
+/**
+ * This ticket's orders: its target's status, and strays on the same underlying and
+ * strikes (after a roll, the old expiry's target). `fixes` counts what needs a click.
+ */
+export function useTicketOrders(row) {
+  const ticket = useTicketOf(row);
+  const env = useOrderEnv();
+  if (!ticket) return { ticket: null, status: null, strays: [], fixes: 0 };
+  const status = targetStatus(ticket, env);
+  const ks = new Set(ticket.legs.map(l => String(l.key).split(' ')[2]));
+  const strays = strayOrders([ticket], env).filter(s => s.order.legs.every(l => {
+    const [u, , k] = String(l.key).split(' ');
+    return u === ticket.underlying && ks.has(k);
+  }));
+  return { ticket, status, strays, fixes: (status.fix ? 1 : 0) + strays.length };
+}
+
+/** The check-up card's Orders tab. */
+export function TicketOrdersPanel({ row }) {
+  const { ticket, strays } = useTicketOrders(row);
+  if (!ticket) return <div style={{ fontSize: 12.5, color: C.grey }}>Legs not known yet — the orders show once the check-up finds them.</div>;
+  return (
+    <div data-testid="ticket-orders">
+      <TicketOrderStatus row={row} />
+      {strays.map(s => <OrderRow key={s.order.orderId} status="legs-not-held" order={s.order} fix={s.fix} mine={s.mine}
+        onLogged={ticket.ref != null ? line => appendTicketNote(ticket.ref, line) : null} />)}
+    </div>
+  );
+}

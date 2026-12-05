@@ -3,6 +3,8 @@ import React from 'react';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { CheckupCard } from '../components/Checkup45';
+import { liveStore } from '../live/liveStore';
+import { setAccountsList } from '../utils/accountColors';
 
 const link = { ref: 76, strikes: '7460 / 7625', entry: 51.6, closePx: 68.6, entryYmd: '20261124', rollYmd: '20261202', closeYmd: '20261203', expiry: '20270108', realised: -1702.6, net: 4.5, qty: 1, found: true };
 const chain = { links: [link], banked: -1702.6, rolls: 1, startYmd: '20261124', basis: 56.1 };
@@ -67,5 +69,18 @@ describe('check-up card B', () => {
     render(<CheckupCard row={{ ...row, review: { ...review, action: 'unknown', metrics: { ...metrics, pnl$: null, plan$: null } } }} />);
     expect(screen.getByTestId('kpi-position').textContent).toMatch(/—/);
     expect(screen.getByTestId('checkup-card').textContent).not.toMatch(/NaN/);
+  });
+  it('Orders tab: the old 8 Jan target to cancel, counted on the tab', () => {
+    setAccountsList([{ id: 'p1', name: 'PaperTrade' }]);
+    liveStore.applySnapshot({ seq: 1, status: { connected: true, clientId: 99 }, session: { accounts: ['DUQ739754'] }, quotes: {},
+      positions: [{ account: 'DUQ739754', key: 'SPX 20270115 7460 C', qty: -1 }, { account: 'DUQ739754', key: 'SPX 20270115 7625 C', qty: 1 }],
+      orders: [{ orderId: 30, symbol: 'SPX', account: 'DUQ739754', clientId: 99, status: 'Submitted', action: 'BUY', totalQty: 1, lmtPrice: 25.8, ref: 'SB T76 SPX 7460/7625 0108',
+        legs: [{ key: 'SPX 20270108 7460 C', qty: 1 }, { key: 'SPX 20270108 7625 C', qty: -1 }] }] });
+    const r = { ...row, legs: [{ strike: 7460, right: 'C', qty: -1, expiry: '20270115' }, { strike: 7625, right: 'C', qty: 1, expiry: '20270115' }], openRow: { ticketRef: 83, account: 'p1' } };
+    render(<CheckupCard row={r} />);
+    expect(screen.getByTestId('checkup-tab-orders').textContent).toBe('Orders · 1 to fix');
+    const orders = screen.getByTestId('checkup-panel-orders');
+    expect(within(orders).getAllByTestId('order-status').map(e => e.textContent).join('|')).toMatch(/no target in TWS\|legs not held/);
+    expect(within(orders).getByTestId('order-cancel')).toBeTruthy();
   });
 });
