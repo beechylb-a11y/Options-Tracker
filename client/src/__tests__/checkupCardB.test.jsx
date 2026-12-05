@@ -50,6 +50,10 @@ describe('check-up card B', () => {
     expect(screen.getByTestId('checkup-card').textContent).not.toMatch(/of 22 days|Day 4 of/);
   });
 
+  it('the chosen tab’s text is a fixed dark colour (Vision turns --c-0d1117 into a see-through wash)', () => {
+    render(<CheckupCard row={row} />);
+    expect(screen.getByTestId('checkup-tab-story').style.color).toBe('rgb(13, 17, 23)');
+  });
   it('remembers the tab', () => {
     const { unmount } = render(<CheckupCard row={row} />);
     fireEvent.click(screen.getByTestId('checkup-tab-payoff'));

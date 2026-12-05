@@ -456,7 +456,7 @@ export function CheckupCard({ row, onAction }) {
         {TABS.map(([k, name]) => (
           <button key={k} role="tab" aria-selected={tab === k} data-testid={`checkup-tab-${k}`} onClick={() => setTab(k)}
             style={{ padding: '5px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: tab === k ? 700 : 500,
-              background: tab === k ? 'var(--c-e6edf3)' : 'transparent', color: tab === k ? 'var(--c-0d1117)' : 'var(--c-8b949e)' }}>{k === 'orders' && fixes ? `${name} · ${fixes} to fix` : name}</button>
+              background: tab === k ? '#e6edf3' : 'transparent', color: tab === k ? '#0d1117' : 'var(--c-8b949e)' }}>{k === 'orders' && fixes ? `${name} · ${fixes} to fix` : name}</button>
         ))}
       </div>
 
