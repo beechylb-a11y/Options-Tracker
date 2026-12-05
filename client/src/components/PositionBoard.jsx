@@ -442,7 +442,7 @@ function BoardRow({ row, on, narrow, accounts, vol }) {
         )}
       </div>
       {open && row.check && (
-        <div data-testid="board-checkup" style={{ padding: '0 10px 10px' }}>{row.is0 ? <Card0 row={row} /> : <CheckupCard row={row.check} />}</div>
+        <div data-testid="board-checkup" style={{ padding: '0 10px 10px' }}>{row.is0 ? <Card0 row={row} /> : <CheckupCard row={row.check} onAction={k => on(k, row.r)} />}</div>
       )}
     </div>
   );

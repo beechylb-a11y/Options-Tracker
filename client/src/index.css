@@ -370,3 +370,8 @@ body {
 @keyframes sb-shimmer { from { left: -40%; } to { left: 100%; } }
 .data-in-shimmer { position: absolute; top: 0; bottom: 0; width: 40%; animation: sb-shimmer 1.3s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .data-in-shimmer { animation: none; left: 0; width: 100%; opacity: 0.6; } }
+
+/* Check-up card direction B (Dec 2026): four tiles go 2×2 on narrow screens. */
+@media (max-width: 760px) {
+  .checkup-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}

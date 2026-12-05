@@ -54,9 +54,10 @@ describe('45DTE check-up panel', () => {
     expect(screen.getAllByTestId('gauge-cushion')[0].textContent).toMatch(/745P short[\s\S]*pts through|745P short[\s\S]*pts above/);
     expect(screen.getAllByTestId('price-map').length).toBe(2);
     expect(screen.getAllByTestId('triggers')[0].textContent).toMatch(/close/);
-    expect(screen.getAllByTestId('checkup-detail-body')[0].style.display).toBe('none');
-    fireEvent.click(screen.getAllByTestId('checkup-more')[0]);
-    expect(screen.getAllByTestId('checkup-detail-body')[0].style.display).toBe('block');
+    // direction B (Dec 2026): Story shows first; the other tabs stay in the DOM, hidden
+    expect(screen.getAllByTestId('checkup-panel-risk')[0].style.display).toBe('none');
+    fireEvent.click(screen.getAllByTestId('checkup-tab-risk')[0]);
+    expect(screen.getAllByTestId('checkup-panel-risk')[0].style.display).toBe('block');
   });
 
   it('asks for the bridge when there is none', () => {

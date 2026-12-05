@@ -1,0 +1,71 @@
+/* Check-up card direction B (Dec 2026): four tiles over Story / Risk / Payoff / Orders. SPX 7460/7625 after its 2 Dec roll. */
+import React from 'react';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
+import { describe, it, expect, afterEach, beforeEach } from 'vitest';
+import { CheckupCard } from '../components/Checkup45';
+
+const link = { ref: 76, strikes: '7460 / 7625', entry: 51.6, closePx: 68.6, entryYmd: '20261124', rollYmd: '20261202', closeYmd: '20261203', expiry: '20270108', realised: -1702.6, net: 4.5, qty: 1, found: true };
+const chain = { links: [link], banked: -1702.6, rolls: 1, startYmd: '20261124', basis: 56.1 };
+const metrics = {
+  pnl$: 1625, plan$: 229, target$: 3655, stop$: -7310, stopPrice: 146.2, stopPct: 100, targetLabel: '50% of max profit', ncd: 73.1, isCredit: true,
+  pace: 'ahead', nearExp: '20270115', closeDte: 21, daysToClose: 20, dte: 41, daysHeld: 4, planDays: 22, entryYmd: '20261202', ivChange: 2.1,
+  planCurve: [{ day: 0, pnl$: 0 }, { day: 22, pnl$: 1693 }], events: [],
+  attribution: { time: 229, price: 2193, vol: -619, other: -178 },
+  shorts: [{ strike: 7460, right: 'C', absDelta: 0.38, tested: true, cushion: 162.9, cushionSd: 0.5 }],
+};
+const review = { action: 'roll-out', tone: 'amber', headline: 'Tested at 7460C — roll out in time',
+  reasons: ['The short 7460C is tested (38Δ) with 39 days left.'], steps: ['Roll the spread to the next ~45-DTE expiry at the same strikes, only for a net credit.'],
+  warnings: ['IV up 2.1 pts since entry — hurting a short-vega position.'], rule: { why: '50% of max profit; roll out for a credit if tested', target: 50 }, metrics };
+const row = { t: { underlying: 'SPX', strikes: '7460 / 7625', strategy: 'Credit spread', qtyOpen: 1, notes: '', chain }, review, legs: null, spot: 7297.07 };
+
+describe('check-up card B', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => cleanup());
+
+  it('header reason, four tiles, Story open by default', () => {
+    render(<CheckupCard row={row} />);
+    expect(screen.getByTestId('checkup-reason').textContent).toMatch(/38Δ/);
+    expect(screen.getByTestId('checkup-reason').textContent).not.toMatch(/days left/);
+    expect(screen.getByTestId('kpi-position').textContent).toMatch(/Position−\$78ahead of plan/);
+    expect(screen.getByTestId('kpi-spread').textContent).toMatch(/\+\$1,62573\.10 → 56\.85/);
+    expect(screen.getByTestId('kpi-banked').textContent).toMatch(/−\$1,7038 Jan, 51\.60 → 68\.60/);
+    expect(screen.getByTestId('kpi-manage').textContent).toMatch(/25 Dec20 days · 163 pts cushion/);
+    expect(screen.getByTestId('checkup-panel-story').style.display).not.toBe('none');
+    expect(screen.getByTestId('story-steps').textContent).toMatch(/Sold 8 Jan[\s\S]*51\.60 cr[\s\S]*2 Dec · roll 4\.50 cr[\s\S]*Closed 8 Jan[\s\S]*68\.60 db[\s\S]*−\$1,703[\s\S]*Sold 15 Jan[\s\S]*73\.10 cr[\s\S]*Worth[\s\S]*56\.85[\s\S]*\+\$1,625/);
+    expect(screen.getByTestId('story-totals').textContent).toMatch(/56\.10[\s\S]*56\.85[\s\S]*−\$78/);
+    expect(screen.getByTestId('story-moved').textContent).toMatch(/Price[\s\S]*\+\$2,193[\s\S]*Time[\s\S]*\+\$229[\s\S]*IV[\s\S]*−\$619[\s\S]*Not explained[\s\S]*−\$178/);
+  });
+
+  it('Risk: one stop and one target (the position’s), today’s plan only', () => {
+    render(<CheckupCard row={row} />);
+    fireEvent.click(screen.getByTestId('checkup-tab-risk'));
+    const risk = screen.getByTestId('checkup-panel-risk');
+    expect(risk.style.display).not.toBe('none');
+    expect(risk.textContent.match(/−\$9,013/g)).toHaveLength(1);
+    expect(risk.textContent.match(/\+\$1,952/g)).toHaveLength(1);
+    expect(risk.textContent.match(/−\$1,474/g)).toHaveLength(1);
+    expect(screen.getByTestId('checkup-card').textContent).not.toMatch(/−\$10\b/);
+    expect(screen.getByTestId('checkup-card').textContent).not.toMatch(/of 22 days|Day 4 of/);
+  });
+
+  it('remembers the tab', () => {
+    const { unmount } = render(<CheckupCard row={row} />);
+    fireEvent.click(screen.getByTestId('checkup-tab-payoff'));
+    unmount();
+    render(<CheckupCard row={row} />);
+    expect(screen.getByTestId('checkup-panel-payoff').style.display).not.toBe('none');
+    expect(screen.getByTestId('checkup-panel-story').style.display).toBe('none');
+  });
+
+  it('never rolled: a Max profit tile, no Banked', () => {
+    render(<CheckupCard row={{ ...row, t: { ...row.t, chain: null, entry: { maxProfit: 7310 } } }} />);
+    expect(screen.queryByTestId('kpi-banked')).toBeNull();
+    expect(screen.getByTestId('kpi-maxProfit').textContent).toMatch(/\$7,310/);
+  });
+
+  it('no live marks: dashes, never NaN', () => {
+    render(<CheckupCard row={{ ...row, review: { ...review, action: 'unknown', metrics: { ...metrics, pnl$: null, plan$: null } } }} />);
+    expect(screen.getByTestId('kpi-position').textContent).toMatch(/—/);
+    expect(screen.getByTestId('checkup-card').textContent).not.toMatch(/NaN/);
+  });
+});

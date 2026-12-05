@@ -113,18 +113,19 @@ describe('check-up card for a rolled position', () => {
     render(<Checkup45 tickets={[T57]} />);
     fireEvent.click(screen.getByTestId('checkup-run'));
     await waitFor(() => expect(screen.getAllByTestId('checkup-card').length).toBe(1));
-    expect(screen.getByTestId('position-pnl').textContent).toMatch(/−\$13[\s\S]*this ticket −\$460[\s\S]*banked \+\$447/);
-    expect(screen.getByTestId('roll-history').textContent).toMatch(/15 OctCR 2\.27\+\$447open−\$460Position−\$13/);
-    expect(screen.getByTestId('roll-history').innerHTML).toMatch(/699 \/ 709 \/ 805 \/ 815 · opened 8 Oct · rolled 15 Oct/);
-    expect(screen.getByTestId('roll-net').getAttribute('title')).toMatch(/Roll trade took in \$\d/);
+    // direction B (Dec 2026): the tiles carry the position, the Story the roll
+    expect(screen.getByTestId('kpi-position').textContent).toMatch(/−\$13/);
+    expect(screen.getByTestId('kpi-spread').textContent).toMatch(/−\$460/);
+    expect(screen.getByTestId('kpi-banked').textContent).toMatch(/\+\$447/);
+    expect(screen.getByTestId('story-steps').textContent).toMatch(/15 Oct · roll 2\.27 cr[\s\S]*Closed[\s\S]*\+\$447[\s\S]*Worth[\s\S]*−\$460/);
+    expect(screen.getByTestId('story-totals').textContent).toMatch(/position −\$13/);
     expect(screen.getByTestId('checkup-title').textContent).toMatch(/^QQQ [\d/]+Iron Condor5 ctexp \d+ \w+$/);
-    expect(screen.getByTestId('checkup-summary').textContent).toMatch(/whole position is down \$13/);
     expect(screen.getByTestId('next-step').textContent).toMatch(/Next:/);
     const wf = screen.getByTestId('attribution').textContent;
     expect(wf).toMatch(/Banked when you rolled\+\$447/);
     expect(wf).toMatch(/Position now−\$13/);
     expect(screen.getByTestId('plan-track').textContent).toMatch(/rolled 15 Oct/);
-    expect(screen.getByTestId('strip-legend').textContent).toMatch(/13\.5 above the 709P short/);
+    expect(screen.getByTestId('gauge-cushion').textContent).toMatch(/709P short[\s\S]*13\.5/);
   });
 });
 

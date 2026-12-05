@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { streamQuotesFor, streamPrice } from '../live/streamQuotes';
-import { Stethoscope, RefreshCw, ChevronDown, ChevronUp, Clock } from 'lucide-react';
+import { Stethoscope, RefreshCw, Clock } from 'lucide-react';
 import { api } from '../utils/api';
 import { reviewOpen45, ymdOfIso, daysBetweenYmd } from '../engine/review45';
 import { review0, nyMinutes } from '../engine/review0';
@@ -11,6 +11,9 @@ import { positionStrip, rollCandidates, planRoll } from '../engine/positionPlan'
 import { tradingSession, sessionDateOf } from '../engine/session';
 import { TicketOrderStatus } from './OrderActions';
 import TradeDetail from './TradeDetail';
+import { storySteps, storyTotals, kpiTiles } from '../engine/checkupStory';
+import { useLiveOrders } from '../live/useLive';
+import { positionOrders } from '../engine/manageView';
 import { withEntryFill, loadPlan } from '../utils/ticketMath';
 import { ActionBadge, PnlMeter, fmtYmd as fmtYmdV, CushionGauge, ClockGauge, PriceMap, Triggers, reasonChips, Reasons, NextStep } from './CheckupVisual';
 
@@ -371,24 +374,34 @@ export function pnlSteps(chain, m, q) {
   return rows;
 }
 
-export function CheckupCard({ row }) {
-  const [more, setMore] = useState(false);
+const TAB_KEY = 'checkup-tab-v1';
+const TABS = [['story', 'Story'], ['risk', 'Risk'], ['payoff', 'Payoff'], ['orders', 'Orders']];
+const readTab = () => { try { const v = localStorage.getItem(TAB_KEY); return TABS.some(t => t[0] === v) ? v : 'story'; } catch (e) { return 'story'; } };
+// "… with 39 days left" counts to expiry; the card counts one way only — days to the manage date.
+const noDaysLeft = s => String(s || '').replace(/\s*with \d+ days? left/i, '');
+const TILE_TONE = { pos: 'var(--c-3fb950)', neg: 'var(--c-f85149)' };
+
+/**
+ * The 45DTE check-up card, direction B (Dec 2026): header and four tiles, then Story /
+ * Risk / Payoff / Orders tabs. One stop/target pair (the position's), one plan number
+ * (today's), one day count (calendar days to the manage date). Every panel stays in the
+ * DOM; the tabs only show and hide them.
+ * @param onAction optional (kind) => void for the header button ('roll' | 'sell' | 'expand')
+ */
+export function CheckupCard({ row, onAction }) {
+  const [tab, setTabState] = useState(readTab);
   const [detail, setDetail] = useState(false);
-  const [open, setOpen] = useState(false);
+  const setTab = k => { setTabState(k); try { localStorage.setItem(TAB_KEY, k); } catch (e) { /* private mode */ } };
   const { t, review: rv, legs, source, note, quoteErr, trend, spot, roll, spotStale, spotAsOf, priceNote } = row;
   const chain = t.chain || null;
   const m = rv.metrics || {};
   const tone = TONE[rv.tone] || TONE.grey;
   const label = ACTION_LABEL[rv.action] || rv.action;
   const banked = chain ? chain.banked : 0;
-  const posPnl = m.pnl$ != null ? m.pnl$ + banked : null;
-  const nextStep = rv.steps && rv.steps[0];
   const q = t.qtyOpen;
   const targetPx = m.target$ != null && m.ncd != null && q
     ? (m.isCredit ? Math.abs(m.ncd) - m.target$ / (100 * q) : Math.abs(m.ncd) + m.target$ / (100 * q)) : null;
   const closeYmd = m.nearExp && m.closeDte != null ? ymdAdd(m.nearExp, -m.closeDte) : null;
-  // The whole position's entry per share: this ticket's plus what the earlier tickets
-  // banked, spread over the open contracts — so break-evens are the position's.
   const ncdPos = m.ncd != null ? m.ncd + (chain && q ? banked / (100 * q) : 0) : null;
   const shorts = m.shorts || [];
   const near = shorts.filter(x => x.cushion != null).sort((a, b) => a.cushion - b.cushion)[0] || null;
@@ -396,17 +409,23 @@ export function CheckupCard({ row }) {
   const sdStop = sdExp && m.dte > 0 ? sdExp * Math.sqrt(Math.max(0.5, m.daysToClose || 0) / m.dte) : null;
   const chips = reasonChips({ shorts, events: m.events, ivChange: m.ivChange, shortVega: m.shortVega, trendFit: m.trendFit, warnings: rv.warnings });
   const live = rv.action !== 'unknown';
-  // Rolled: the P&L bar is built roll by roll and gets its own full-width row.
-  const steps = pnlSteps(chain, m, q);
-  const meter = <PnlMeter now={posPnl} stop={m.stop$ != null ? banked + m.stop$ : null} target={m.target$ != null ? banked + m.target$ : null}
-    plan={m.plan$ != null ? banked + m.plan$ : null} steps={steps} />;
+  const maxProfit$ = t.entry && t.entry.maxProfit != null ? t.entry.maxProfit * (q || 1) : (m.isCredit && m.ncd != null ? Math.abs(m.ncd) * 100 * (q || 1) : null);
+  const tiles = kpiTiles(chain, live ? m : { ...m, pnl$: null }, q, near ? near.cushion : null, maxProfit$);
+  const steps = storySteps(chain, live ? m : { ...m, pnl$: null }, q);
+  const totals = storyTotals(chain, live ? m : { ...m, pnl$: null }, q);
+  const b = live ? breakdown(m, q) : null;
+  // The verdict, then why — "Tested at 7460C — roll out in time · The short 7460C is tested (38Δ)."
+  const why0 = noDaysLeft(rv.reasons && rv.reasons[0]);
+  const reason = [rv.headline, why0].filter(Boolean).join(' · ');
+  const act = ACTION_BTN(rv.action);
+  const panel = k => ({ display: tab === k ? 'block' : 'none', marginTop: 12 });
   return (
     <div data-testid="checkup-card" data-action={rv.action}
       style={{ border: `1px solid var(--c-30363d)`, borderLeft: `5px solid ${tone.fg}`, borderRadius: 12, padding: 16, background: 'var(--c-0d1117)' }}>
-      {/* verdict · position · P&L */}
+      {/* header: verdict · what it is · why · the one action */}
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
         <ActionBadge action={rv.action} tone={rv.tone} label={label} />
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
           <div data-testid="checkup-title" className="mono" style={{ color: 'var(--c-ffffff)', fontWeight: 800, fontSize: 20, lineHeight: 1.25, letterSpacing: '.01em',
             display: 'flex', flexWrap: 'wrap', columnGap: 14, rowGap: 2 }}>
             <span style={{ whiteSpace: 'nowrap' }}>{t.underlying} {parseStrikes(t.strikes).join('/')}</span>
@@ -414,72 +433,74 @@ export function CheckupCard({ row }) {
             <span style={{ whiteSpace: 'nowrap' }}>{q} ct</span>
             {m.nearExp ? <span style={{ whiteSpace: 'nowrap' }}>exp {fmtYmd(m.nearExp)}</span> : null}
           </div>
-          {chain ? <div style={{ color: 'var(--c-a8b2be)', fontSize: 12, marginTop: 3 }}>{chain.rolls} roll{chain.rolls > 1 ? 's' : ''} since {fmtYmd(chain.startYmd)}</div> : null}
+          <div data-testid="checkup-reason" style={{ color: tone.fg, fontSize: 13.5, fontWeight: 600, marginTop: 4 }}>{reason}</div>
         </div>
-        {posPnl != null && (
-          <div style={{ marginLeft: 'auto', textAlign: 'right' }} data-testid="position-pnl">
-            <div className="mono" style={{ fontWeight: 800, fontSize: 28, lineHeight: 1, color: posPnl >= 0 ? 'var(--c-3fb950)' : 'var(--c-f85149)' }}>{money(posPnl)}</div>
-            <div style={{ fontSize: 11, color: 'var(--c-8b949e)', marginTop: 3 }}>
-              {chain ? <>position · this ticket <span className="mono">{money(m.pnl$)}</span> + banked <span className="mono">{money(banked)}</span></> : 'open P&L'}
+        {onAction && act && (
+          <button data-testid="checkup-action" onClick={() => onAction(act.act)}
+            style={{ marginLeft: 'auto', padding: '6px 14px', borderRadius: 999, border: `1.5px solid ${act.col}`, color: act.col, fontWeight: 700, fontSize: 13 }}>{act.text} →</button>
+        )}
+      </div>
+
+      {/* four tiles */}
+      <div className="checkup-tiles" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginTop: 14 }}>
+        {tiles.map(k => (
+          <div key={k.id} data-testid={`kpi-${k.id}`} style={{ border: '1px solid var(--c-30363d)', borderRadius: 12, padding: '10px 12px' }}>
+            <div style={{ fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--c-8b949e)' }}>{k.label}</div>
+            <div className="mono" style={{ fontSize: 20, fontWeight: 800, color: TILE_TONE[k.tone] || 'var(--c-e6edf3)' }}>{k.value}</div>
+            {k.sub ? <div style={{ fontSize: 12, color: k.id === 'position' ? (PACE_COL[m.pace] || 'var(--c-8b949e)') : 'var(--c-8b949e)' }}>{k.sub}</div> : null}
+          </div>
+        ))}
+      </div>
+
+      {/* tabs */}
+      <div role="tablist" className="checkup-tabs" style={{ display: 'flex', gap: 4, marginTop: 14, padding: 3, borderRadius: 999, background: 'var(--c-161b22)', width: 'max-content', maxWidth: '100%', flexWrap: 'wrap' }}>
+        {TABS.map(([k, name]) => (
+          <button key={k} role="tab" aria-selected={tab === k} data-testid={`checkup-tab-${k}`} onClick={() => setTab(k)}
+            style={{ padding: '5px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: tab === k ? 700 : 500,
+              background: tab === k ? 'var(--c-e6edf3)' : 'transparent', color: tab === k ? 'var(--c-0d1117)' : 'var(--c-8b949e)' }}>{name}</button>
+        ))}
+      </div>
+
+      {/* Story: money in and out, then what moved it */}
+      <div data-testid="checkup-panel-story" style={panel('story')}>
+        <div data-testid="story-steps" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 0, border: '1px solid var(--c-30363d)', borderRadius: 12, overflow: 'hidden' }}>
+          {steps.map((st, i) => (
+            <div key={i} style={{ padding: '8px 10px', borderLeft: i ? '1px solid var(--c-30363d)' : 'none' }}>
+              <div style={{ fontSize: 11, color: 'var(--c-6e7681)' }}>{st.ymd ? fmtYmd(st.ymd) : 'today'}{st.note ? ` · ${st.note}` : ''}</div>
+              <div style={{ fontWeight: 700, color: 'var(--c-e6edf3)', fontSize: 13 }}>{st.verb} {st.what}</div>
+              <div className="mono" style={{ fontSize: 12.5, color: st.side === 'cr' ? 'var(--c-3fb950)' : st.side === 'db' ? 'var(--c-f85149)' : 'var(--c-c9d1d9)' }}>
+                {st.px != null ? `${st.px.toFixed(2)}${st.side ? ' ' + st.side : ''}` : ''}{st.pnl != null ? ` → ${money(st.pnl)}` : ''}</div>
             </div>
-          </div>
-        )}
-      </div>
-      <div style={{ marginTop: 10, color: tone.fg, fontSize: 15.5, fontWeight: 700 }}>{rv.headline}</div>
-
-      {live && steps && (
-        <div style={{ marginTop: 12 }}>{meter}</div>
-      )}
-      {live && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: steps ? 10 : 12 }}>
-          {!steps && meter}
-          <CushionGauge near={near} />
-          <ClockGauge daysHeld={m.daysHeld} planDays={m.planDays} daysToClose={m.daysToClose} closeYmd={closeYmd} events={m.events} />
+          ))}
         </div>
-      )}
-      {live && legs && spot > 0 && ncdPos != null && (
-        <PriceMap legs={legs} spot={spot} ncdPos={ncdPos} qty={q} shorts={shorts} sdStop={sdStop} closeYmd={closeYmd} underlying={t.underlying} />
-      )}
-      {live && legs && spot > 0 && ncdPos != null && <Triggers legs={legs} ncdPos={ncdPos} spot={spot} closeYmd={closeYmd} />}
-      <Reasons chips={chips} />
-      {spotStale && <div data-testid="stale-spot" style={{ marginTop: 8, fontSize: 12, color: 'var(--c-d29922)', display: 'flex', alignItems: 'center', gap: 5 }}>
-        <Clock size={12} /> price is the {spotAsOf ? `${spotAsOf.slice(4, 6)}/${spotAsOf.slice(6, 8)} ` : ''}close, not live</div>}
-      {!(spot > 0) && priceNote && <div data-testid="no-spot-why" style={{ marginTop: 8, fontSize: 12.5, color: 'var(--c-f85149)' }}>{priceNote}</div>}
-      {(note || quoteErr) && <div style={{ marginTop: 6, fontSize: 12, color: 'var(--c-d29922)' }}>{[note, quoteErr].filter(Boolean).join(' · ')}</div>}
-      <NextStep text={nextStep} />
-      {roll && <RollPlan roll={roll} />}
-      {live && <div data-testid="checkup-orders" style={{ marginTop: 8 }}><TicketOrderStatus row={row} /></div>}
-
-      <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginTop: 10 }}>
-        <button onClick={() => setOpen(!open)} data-testid="checkup-more"
-          style={{ fontSize: 12.5, color: 'var(--c-58a6ff)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />} {open ? 'Hide details' : 'Details'}
-        </button>
-        {row.openRow && (
-          <button onClick={() => setDetail(true)} data-testid="checkup-details" style={{ fontSize: 12.5, color: 'var(--c-58a6ff)' }}>
-            Payoff diagram and live P&L →</button>
+        <div data-testid="story-totals" style={{ fontSize: 12.5, color: 'var(--c-a8b2be)', marginTop: 8 }}>
+          {totals.isCredit ? 'Credit taken' : 'Debit paid'} <span className="mono">{totals.inPx != null ? totals.inPx.toFixed(2) : '—'}</span>
+          {' · '}{totals.isCredit ? 'cost to close' : 'value now'} <span className="mono">{totals.outPx != null ? totals.outPx.toFixed(2) : '—'}</span>
+          {' · '}position <b className="mono" style={{ color: totals.position == null ? 'var(--c-8b949e)' : totals.position >= 0 ? 'var(--c-3fb950)' : 'var(--c-f85149)' }}>{money(totals.position)}</b>
+        </div>
+        {b && (
+          <div data-testid="story-moved" style={{ marginTop: 12 }}>
+            <div style={{ fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--c-6e7681)', marginBottom: 4 }}>What moved it{chain ? ' since the roll' : ''}</div>
+            {[['Price', b.price], ['Time decay', b.time], [`IV${m.ivChange ? ` ${m.ivChange > 0 ? 'up' : 'down'} ${Math.abs(m.ivChange)}` : ''}`, b.vol], ['Not explained (skew, fill)', b.other]].filter(r => r[1] != null).map(([k, v]) => (
+              <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: '1px solid var(--c-21262d)', fontSize: 13 }}>
+                <span style={{ color: 'var(--c-c9d1d9)' }}>{k}</span><span className="mono" style={{ color: v >= 0 ? 'var(--c-3fb950)' : 'var(--c-f85149)' }}>{money(v)}</span>
+              </div>
+            ))}
+          </div>
         )}
       </div>
-      {detail && row.openRow && <TradeDetail row={row.openRow} onClose={() => setDetail(false)} />}
 
-      {/* Everything that used to be the card, one click away. Kept in the DOM. */}
-      <div data-testid="checkup-detail-body" style={{ display: open ? 'block' : 'none', marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--c-21262d)' }}>
-        {live && <div data-testid="checkup-summary" style={{ color: 'var(--c-c9d1d9)', fontSize: 13 }}>{summaryLine(m, chain, q)}</div>}
+      {/* Risk: the position's stop → target, cushion, time, what to watch, the steps */}
+      <div data-testid="checkup-panel-risk" style={panel('risk')}>
+        {live && <PnlMeter now={m.pnl$ != null ? m.pnl$ + banked : null} stop={m.stop$ != null ? banked + m.stop$ : null}
+          target={m.target$ != null ? banked + m.target$ : null} plan={m.plan$ != null ? banked + m.plan$ : null} steps={null} />}
         {live && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 18, marginTop: 12 }}>
-            <PnLChart m={m} chain={chain} />
-            <Waterfall m={m} chain={chain} qty={q} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: 10 }}>
+            <CushionGauge near={near} />
+            <ClockGauge daysHeld={m.daysHeld} planDays={m.planDays} daysToClose={m.daysToClose} closeYmd={closeYmd} events={m.events} />
           </div>
         )}
-        {live && (
-          <div data-testid="exits" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
-            {m.target$ != null && <Chip label={chain ? 'target (this ticket)' : 'target'} tone="green" val={`${money(m.target$)}${targetPx != null ? ` · close @${Math.max(0, targetPx).toFixed(2)}` : ''}`}
-              tip={`Take profit at ${m.targetLabel}.`} />}
-            {m.stopPrice != null && <Chip label={chain ? 'stop (this ticket)' : 'stop'} val={`${money(m.stop$)} · close @${m.stopPrice.toFixed(2)}`}
-              tone="red" tip={`Stop guide: ${m.stopPct}% of the entry premium.`} />}
-          </div>
-        )}
-        {live && legs && spot > 0 && <StrikeStrip legs={legs} spot={spot} shorts={shorts} ncd={m.ncd} />}
+        <Reasons chips={chips} />
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
           {m.ivChange ? <Chip label="IV since entry" val={(m.ivChange > 0 ? '+' : '') + m.ivChange + ' pts'} /> : null}
           {trend && <Chip label="trend" val={trendLabel(trend)} tone={m.trendFit < 0 ? 'amber' : m.trendFit > 0 ? 'green' : null} tip={trend.why} />}
@@ -490,15 +511,74 @@ export function CheckupCard({ row }) {
             {rv.warnings.map((w, i) => <li key={i}>{w}</li>)}
           </ul>
         )}
+        <NextStep text={rv.steps && rv.steps[0]} />
+        {roll && <RollPlan roll={roll} />}
         {(rv.steps.length > 1 || rv.reasons.length > 0) && (
           <div style={{ marginTop: 8, fontSize: 13, color: 'var(--c-c9d1d9)' }}>
             {rv.steps.slice(1).map((s2, i) => <div key={'s' + i} style={{ marginBottom: 4 }}>→ {s2}</div>)}
-            {rv.reasons.map((s2, i) => <div key={'r' + i} style={{ marginBottom: 4, color: 'var(--c-a8b2be)' }}>{s2}</div>)}
+            {rv.reasons.map((s2, i) => <div key={'r' + i} style={{ marginBottom: 4, color: 'var(--c-a8b2be)' }}>{noDaysLeft(s2)}</div>)}
             <div style={{ marginTop: 4, color: 'var(--c-8b949e)', fontSize: 12 }}>Rule: {rv.rule.why || `${rv.rule.target}% target`} · close by {m.closeDte} DTE</div>
           </div>
         )}
-        {more && null}
       </div>
+
+      {/* Payoff: the strike map once, the plan chart, the attribution in $, this spread's own exits */}
+      <div data-testid="checkup-panel-payoff" style={panel('payoff')}>
+        {live && legs && spot > 0 && ncdPos != null && <PriceMap legs={legs} spot={spot} ncdPos={ncdPos} qty={q} shorts={shorts} sdStop={sdStop} closeYmd={closeYmd} underlying={t.underlying} />}
+        {live && legs && spot > 0 && ncdPos != null && <Triggers legs={legs} ncdPos={ncdPos} spot={spot} closeYmd={closeYmd} />}
+        {live && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 18, marginTop: 12 }}>
+            <PnLChart m={m} chain={chain} />
+            <Waterfall m={m} chain={chain} qty={q} />
+          </div>
+        )}
+        {live && (
+          <div data-testid="exits" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
+            {m.target$ != null && <Chip label={chain ? 'target (this spread)' : 'target'} tone="green" val={`${money(m.target$)}${targetPx != null ? ` · close @${Math.max(0, targetPx).toFixed(2)}` : ''}`}
+              tip={`Take profit at ${m.targetLabel}.`} />}
+            {m.stopPrice != null && <Chip label={chain ? 'stop (this spread)' : 'stop'} val={`${money(m.stop$)} · close @${m.stopPrice.toFixed(2)}`}
+              tone="red" tip={`Stop guide: ${m.stopPct}% of the entry premium.`} />}
+          </div>
+        )}
+        {row.openRow && (
+          <button onClick={() => setDetail(true)} data-testid="checkup-details" style={{ fontSize: 12.5, color: 'var(--c-58a6ff)', marginTop: 10 }}>
+            Payoff diagram and live P&L →</button>
+        )}
+      </div>
+
+      {/* Orders: this ticket's working orders in TWS */}
+      <div data-testid="checkup-panel-orders" style={panel('orders')}>
+        <CardOrders row={row} />
+      </div>
+
+      {spotStale && <div data-testid="stale-spot" style={{ marginTop: 8, fontSize: 12, color: 'var(--c-d29922)', display: 'flex', alignItems: 'center', gap: 5 }}>
+        <Clock size={12} /> price is the {spotAsOf ? `${spotAsOf.slice(4, 6)}/${spotAsOf.slice(6, 8)} ` : ''}close, not live</div>}
+      {!(spot > 0) && priceNote && <div data-testid="no-spot-why" style={{ marginTop: 8, fontSize: 12.5, color: 'var(--c-f85149)' }}>{priceNote}</div>}
+      {(note || quoteErr) && <div style={{ marginTop: 6, fontSize: 12, color: 'var(--c-d29922)' }}>{[note, quoteErr].filter(Boolean).join(' · ')}</div>}
+      {detail && row.openRow && <TradeDetail row={row.openRow} onClose={() => setDetail(false)} />}
+    </div>
+  );
+}
+
+/** The header button: what the verdict asks for. */
+function ACTION_BTN(a) {
+  if (a === 'close' || a === 'close-or-roll') return { text: a === 'close' ? 'Close' : 'Close or roll', act: 'sell', col: 'var(--c-f85149)' };
+  if (a === 'take-profit') return { text: 'Take profit', act: 'sell', col: 'var(--c-3fb950)' };
+  if (/^roll/.test(a || '')) return { text: 'Open roll', act: 'roll', col: 'var(--c-e3b341)' };
+  return null;
+}
+
+/** Working orders for this ticket, read-only (cancel / amend arrive with the orders branch). */
+function CardOrders({ row }) {
+  const orders = useLiveOrders();
+  const list = positionOrders(orders, { underlying: row.t.underlying, ticketRef: row.openRow && row.openRow.ticketRef });
+  if (!list.length) return <div style={{ fontSize: 12.5, color: 'var(--c-8b949e)' }}>No working orders in TWS on {row.t.underlying}.</div>;
+  return (
+    <div>
+      {list.map(o => (
+        <div key={o.orderId} className="mono" style={{ fontSize: 12.5, color: 'var(--c-c9d1d9)', padding: '4px 0', borderBottom: '1px solid var(--c-21262d)' }}>
+          {o.action} {o.totalQty} @ {Number(o.lmtPrice || 0).toFixed(2)} {o.tif || ''} · {o.status || ''}{o.ref ? ` · ${o.ref}` : ''}</div>
+      ))}
     </div>
   );
 }
@@ -554,7 +634,6 @@ function PnLChart({ m, chain }) {
   // Keep the right-hand labels from sitting on top of each other.
   const labels = [
     target != null && { v: target, text: `target ${money(target)}`, c: 'var(--c-3fb950)' },
-    planNow != null && curve.length > 1 && { v: curve[curve.length - 1].v, text: `plan ${money(curve[curve.length - 1].v)}`, c: 'var(--c-58a6ff)' },
     chain && { v: banked, text: `banked ${money(banked)}`, c: 'var(--c-a8b2be)' },
     stop != null && { v: stop, text: `stop ${money(stop)}`, c: 'var(--c-f85149)' },
   ].filter(Boolean).sort((a, b) => Y(a.v) - Y(b.v));
@@ -613,7 +692,7 @@ function PnLChart({ m, chain }) {
         <span><span style={{ color: 'var(--c-58a6ff)' }}>- - -</span> plan: time decay only, price and IV unchanged</span>
         <span><span style={{ color: col }}>●</span> now</span>
         {chain && <span><span style={{ color: 'var(--c-a8b2be)' }}>···</span> earlier ticket{chain.rolls > 1 ? 's' : ''} (realised; daily path not recorded)</span>}
-        <span>{held} of {planDays} days held</span>
+
       </div>
     </div>
   );
