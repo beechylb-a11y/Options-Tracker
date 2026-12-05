@@ -1,4 +1,5 @@
 import { matchAccount } from '../utils/capital';
+import { comboTick } from './ticks';
 // TWS orders ↔ tickets (Dec 2026).
 //
 // A ticket's closing order is matched by LEGS and ACCOUNT, never by tag alone: a roll
@@ -71,4 +72,33 @@ export function orderRefFor(ticketRef, underlying, strikes, expiry) {
 export function twsAccountFor(appAccountId, accounts = [], sessionAccounts = []) {
   const hit = (sessionAccounts || []).find(id => { const a = matchAccount(id, accounts); return a && a.id === appAccountId; });
   return hit || '';
+}
+
+/**
+ * A check-up row as the ticket `targetStatus` reads: legs as keys (per lot, short −),
+ * the planned target as a close price per share on the tick grid, the spread width and
+ * the TWS account. Null when the row has no legs.
+ */
+export function orderTicketOf(row, { accounts = [], sessionAccounts = [] } = {}) {
+  if (!row || !Array.isArray(row.legs) || !row.legs.length || !row.t) return null;
+  const m = (row.review && row.review.metrics) || {};
+  const q = Number(row.t.qtyOpen) || 1;
+  const tick = comboTick(row.t.underlying);
+  const entry = m.ncd != null ? Math.abs(Number(m.ncd)) : null;
+  let targetPrice = null;
+  if (entry != null && m.target$ != null) {
+    const raw = m.isCredit ? entry - m.target$ / (100 * q) : entry + m.target$ / (100 * q);
+    targetPrice = raw > 0 ? Math.round((m.isCredit ? Math.floor(raw / tick + 1e-9) : Math.ceil(raw / tick - 1e-9)) * tick * 100) / 100 : null;
+  }
+  const byRight = {};
+  for (const l of row.legs) (byRight[String(l.right).toUpperCase()[0]] = byRight[String(l.right).toUpperCase()[0]] || []).push(Number(l.strike));
+  const width = Math.max(0, ...Object.values(byRight).map(ks => Math.max(...ks) - Math.min(...ks)));
+  const or = row.openRow || {};
+  return {
+    ref: or.ticketRef != null ? or.ticketRef : null,
+    account: twsAccountFor(or.account, accounts, sessionAccounts),
+    underlying: String(row.t.underlying || '').toUpperCase(),
+    legs: row.legs.map(l => ({ key: `${l.expiry}|${Number(l.strike)}|${String(l.right).toUpperCase()[0]}`, qty: Number(l.qty) })),
+    qtyOpen: q, isCredit: !!m.isCredit, targetPrice, tick, entry, width,
+  };
 }

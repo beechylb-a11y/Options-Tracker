@@ -4,7 +4,8 @@
 // Only orders the bridge placed can be changed; anything typed in TWS is flag-only.
 import React, { useState } from 'react';
 import { useLiveOrders, useLivePositions, useLiveConnection } from '../live/useLive';
-import { targetStatus, strayOrders } from '../engine/orderMatch';
+import { targetStatus, strayOrders, orderTicketOf } from '../engine/orderMatch';
+import { getAccountsList } from '../utils/accountColors';
 import { api } from '../utils/api';
 
 const C = { green: 'var(--c-3fb950)', red: 'var(--c-f85149)', amber: 'var(--c-e3b341)', blue: 'var(--c-58a6ff)', grey: 'var(--c-8b949e)', text: 'var(--c-e6edf3)', line: 'var(--c-30363d)', bg: 'var(--c-0d1117)' };
@@ -161,4 +162,35 @@ export function StageTargetOffer({ body, onDone }) {
       {st && st.err && <div style={{ fontSize: 12, color: C.red, marginTop: 6 }}>Not staged: {st.err}</div>}
     </div>
   );
+}
+
+function useTicketOf(row) {
+  const accounts = getAccountsList();
+  const { session } = useLiveConnection();
+  return orderTicketOf(row, { accounts, sessionAccounts: (session && session.accounts) || [] });
+}
+
+/** The TWS target of one check-up row (card and board). */
+export function TicketOrderStatus({ row }) {
+  const ticket = useTicketOf(row);
+  if (!ticket) return null;
+  return <OrderActions ticket={ticket} notes={(row.t && row.t.notes) || ''} rowIndex={ticket.ref != null ? ticket.ref : undefined} />;
+}
+
+/** The Open board's head: orders on legs no open ticket holds (the old target after a roll). */
+export function BoardStrays({ rows }) {
+  const accounts = getAccountsList();
+  const { session } = useLiveConnection();
+  const tickets = (rows || []).map(r => orderTicketOf(r.check, { accounts, sessionAccounts: (session && session.accounts) || [] })).filter(Boolean);
+  return <StrayOrders tickets={tickets} />;
+}
+
+/** A small pill for a board row: the ticket's TWS target status, nothing to click. */
+export function TargetPill({ row }) {
+  const ticket = useTicketOf(row);
+  const env = useOrderEnv();
+  if (!ticket) return null;
+  const r = targetStatus(ticket, env);
+  const [label, col] = STATUS[r.status] || STATUS.none;
+  return <span data-testid="board-target" style={{ marginLeft: 8, padding: '1px 7px', whiteSpace: 'nowrap', display: 'inline-block', borderRadius: 5, fontSize: 11, fontWeight: 700, color: col, border: `1px solid ${col}` }}>{label}</span>;
 }

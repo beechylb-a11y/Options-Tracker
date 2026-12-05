@@ -9,6 +9,7 @@ import { computeTrend, trendLabel } from '../engine/trend';
 import { matchTicketLegs, legsFromNotes, strategyName, parseStrikes } from '../utils/positionMatch';
 import { positionStrip, rollCandidates, planRoll } from '../engine/positionPlan';
 import { tradingSession, sessionDateOf } from '../engine/session';
+import { TicketOrderStatus } from './OrderActions';
 import TradeDetail from './TradeDetail';
 import { withEntryFill, loadPlan } from '../utils/ticketMath';
 import { ActionBadge, PnlMeter, fmtYmd as fmtYmdV, CushionGauge, ClockGauge, PriceMap, Triggers, reasonChips, Reasons, NextStep } from './CheckupVisual';
@@ -447,6 +448,7 @@ export function CheckupCard({ row }) {
       {(note || quoteErr) && <div style={{ marginTop: 6, fontSize: 12, color: 'var(--c-d29922)' }}>{[note, quoteErr].filter(Boolean).join(' · ')}</div>}
       <NextStep text={nextStep} />
       {roll && <RollPlan roll={roll} />}
+      {live && <div data-testid="checkup-orders" style={{ marginTop: 8 }}><TicketOrderStatus row={row} /></div>}
 
       <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginTop: 10 }}>
         <button onClick={() => setOpen(!open)} data-testid="checkup-more"

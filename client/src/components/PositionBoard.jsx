@@ -16,6 +16,7 @@ import { useVolWatch } from '../live/useVolWatch';
 import { MoreHorizontal, ChevronDown, ChevronUp, RefreshCw, Zap, Hourglass, AlertTriangle } from 'lucide-react';
 import { ActionBadge, C, fmtYmd, shortEvent } from './CheckupVisual';
 import { ACTION_LABEL, CheckupCard } from './Checkup45';
+import { TargetPill, BoardStrays } from './OrderActions';
 import { positionStrip } from '../engine/positionPlan';
 import { normalisePosition } from '../utils/ticketMath';
 import { parseStrikes } from '../utils/positionMatch';
@@ -397,6 +398,7 @@ function BoardRow({ row, on, narrow, accounts, vol }) {
           {row.headline || (row.working ? `order resting${row.entry ? ` · lmt ${row.entry.price.toFixed(2)}` : ''}`
             : row.quoteErr ? <span data-testid="board-quote-err" style={{ color: C.amber }}>{row.quoteErr}</span>
             : row.check ? ((row.check.review && row.check.review.headline) || 'no live quote') : (row.is45 || row.is0) ? 'checking…' : 'no live check')}
+          {row.is45 && row.check && <TargetPill row={row.check} />}
           {!row.working && row.resting > 0 && (
             <span data-testid="board-resting" style={{ marginLeft: 8, padding: '1px 7px', whiteSpace: 'nowrap', display: 'inline-block', borderRadius: 5, fontSize: 11, fontWeight: 700, color: 'var(--c-bc8cff)', border: '1px solid var(--c-8957e5)' }}>+{row.resting} resting</span>
           )}
@@ -537,6 +539,7 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
             <RefreshCw size={14} className={checking ? 'animate-spin' : ''} /></button>}
         </span>
       </div>
+      <BoardStrays rows={rows} />
       {groupByAccount(sorted, accounts).map(g => (
         <div key={g.id || 'one'} data-testid={g.id != null ? 'board-group' : undefined} style={{ display: 'grid', gap: 8, marginTop: g.id != null ? 14 : 0 }}>
           {g.id != null && <GroupHead g={g} accounts={accounts} narrow={narrow} />}
