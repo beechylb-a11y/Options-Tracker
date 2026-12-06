@@ -119,3 +119,35 @@ CLIENT_ID=99          # TWS client ID (default: 99)
 - **"No market data"** — Check TWS has market data subscriptions for SPX/SPY/VIX
 - **VWAP shows 0** — Need real-time market data subscription (not delayed)
 - **Ngrok disconnects** — Free tier limits; consider ngrok paid or Cloudflare Tunnel
+
+## Market hours, TWS start and the pre-open check (Dec 2026)
+
+TWS is normally closed outside NYSE regular sessions, so the capture no longer logs
+those hours as failures.
+
+- **`marketHours.js`**: NYSE sessions, holidays and 13:00 early closes for 2026 to 2028
+  (add 2029 when NYSE publishes it). `node marketHours.js` prints the state now;
+  `--trading-today` exits 0 when New York has a session today.
+- **Capture heartbeat**: each `options.tws_capture_runs` row now carries `market`
+  (open, pre, post, weekend, holiday) and `tws_connected`. TWS down while the market is
+  closed is written with `ok = null` (expected); TWS down during a session stays
+  `ok = false`. Needs migration `20261207_tws_capture_market.sql`; until then the
+  capture writes the old row.
+- **TWS start** (`startTws.sh`, launchd `com.options-tracker.tws-start`, log
+  `/tmp/tws-start.log`): Monday to Friday at 20:15 Mac time it opens TWS if the bridge
+  does not already see it connected, shows a Mac notification, waits up to 45 minutes
+  for you to log in, then runs one capture. It only opens the app: it never types,
+  clicks or enters a password. Install: `bash setup-autostart.sh tws-start`.
+- **Pre-open check**: FRANK's "Pre-open TWS check" (Mon to Fri 21:13 Melbourne) reads
+  the latest heartbeat and pushes to your phone if TWS is not logged in, the bridge is
+  down or the Mac has gone quiet.
+
+One-off settings on the Mac (yours to do; Claude never changes TWS or system settings):
+1. TWS: Global Configuration > Lock and Exit > **Auto restart** (and Never lock TWS).
+   TWS then stays logged in through the week; IBKR asks for a fresh login only after
+   its weekly reset at Sunday 01:00 New York, so usually once on Monday evening.
+2. Keep the Mac awake on power in the evenings (System Settings > Battery or Energy:
+   prevent sleeping when the display is off), or schedule a wake just before the
+   launcher: `sudo pmset repeat wakeorpoweron MTWRF 20:10:00`. Auto restart and the
+   capture both fail while the Mac sleeps.
+
