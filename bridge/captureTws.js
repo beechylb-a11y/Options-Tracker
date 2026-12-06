@@ -7,12 +7,21 @@
 //   node captureTws.js            one capture, exit 0 (also when TWS is down — logged)
 //   node captureTws.js --dry      fetch and print, write nothing
 //
+// Market hours (Dec 2026): TWS is normally closed outside NYSE regular sessions, so a
+// run that finds TWS down then is not a failure. Such a run is written with ok = null,
+// market = weekend | holiday | pre | post and tws_connected = false: the heartbeat
+// still shows the Mac and bridge are alive, and `where not ok` / `filter (where ok)`
+// leave it out. A run that finds TWS down during a session stays ok = false.
+//
 // Reads DATABASE_URL (same value as server/.env) from bridge/.env or the environment.
 // Talks only to the local bridge (localhost:3333) — never ngrok — and only GETs.
 
 import './env.js';
 import crypto from 'node:crypto';
 import pg from 'pg';
+import { marketState, marketLabel } from './marketHours.js';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const BRIDGE = process.env.CAPTURE_BRIDGE_URL || `http://localhost:${process.env.BRIDGE_PORT || 3333}`;
 const TWS_TZ = process.env.TWS_TZ || 'America/New_York';   // TWS's own time zone setting
@@ -53,7 +62,8 @@ const num = v => (v === null || v === undefined || v === '' || !isFinite(Number(
 async function main() {
   const started = Date.now();
   let health = {};
-  const run = { ok: false, mode: null, accounts: null, executions: 0, new_executions: 0, positions: 0, positions_changed: false, error: null };
+  const mkt = marketState();
+  const run = { ok: false, market: marketLabel(mkt), tws_connected: null, mode: null, accounts: null, executions: 0, new_executions: 0, positions: 0, positions_changed: false, error: null };
   const db = DRY ? null : new pg.Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL || '') ? false : { rejectUnauthorized: false },
@@ -62,9 +72,16 @@ async function main() {
   if (!DRY && !process.env.DATABASE_URL) { console.error('[capture] DATABASE_URL not set (bridge/.env)'); process.exit(1); }
 
   try {
-    health = await get('/api/health', 10000);
+    try { health = await get('/api/health', 10000); }
+    catch (e) { throw new Error('bridge not running: ' + String(e.message || e)); }
     run.mode = health.mode || null;
     run.accounts = (health.accounts || []).join(',') || null;
+    run.tws_connected = !!health.connected;
+    if (!health.connected && mkt.state !== 'open') {
+      run.ok = null;   // expected: market closed
+      run.error = `market ${run.market}, TWS not running (expected)`;
+      return;
+    }
     if (!health.connected) throw new Error('bridge up, TWS not connected' + (health.lastError ? ': ' + health.lastError : ''));
 
     // Everything TWS still holds (?all=1), not just today: an order sent one evening can
@@ -117,17 +134,29 @@ async function main() {
     run.error = String(e.message || e).slice(0, 500);
   } finally {
     if (db) {
-      try {
-        await db.query(`insert into options.tws_capture_runs (ok, mode, accounts, executions, new_executions, positions, positions_changed, error)
-                        values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [run.ok, run.mode, run.accounts, run.executions, run.new_executions, run.positions, run.positions_changed, run.error]);
-      } catch (e) { console.error('[capture] heartbeat write failed:', e.message); }
+      try { await writeHeartbeat(db, run); }
+      catch (e) { console.error('[capture] heartbeat write failed:', e.message); }
       await db.end();
     }
-    console.log(`[capture] ${new Date().toISOString()} ${run.ok ? 'ok' : 'FAILED'} · ${run.mode || '?'} ${run.accounts || ''} · ` +
+    console.log(`[capture] ${new Date().toISOString()} ${run.ok ? 'ok' : run.ok === null ? 'market closed' : 'FAILED'} · ${run.market} · ${run.mode || '?'} ${run.accounts || ''} · ` +
       `${run.executions} execs (${run.new_executions} new) · ${run.positions} legs${run.positions_changed ? ' (changed)' : ''}` +
       `${run.error ? ' · ' + run.error : ''} · ${Date.now() - started} ms`);
   }
 }
 
-main();
+// Until the 20261207 migration is applied the table has no market / tws_connected
+// columns and ok is not null: fall back to the old row, with ok = false.
+export async function writeHeartbeat(db, run) {
+  try {
+    await db.query(`insert into options.tws_capture_runs (ok, market, tws_connected, mode, accounts, executions, new_executions, positions, positions_changed, error)
+                    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [run.ok, run.market, run.tws_connected, run.mode, run.accounts, run.executions, run.new_executions, run.positions, run.positions_changed, run.error]);
+  } catch (e) {
+    if (e.code !== '42703' && e.code !== '23502') throw e;   // undefined column / not-null
+    await db.query(`insert into options.tws_capture_runs (ok, mode, accounts, executions, new_executions, positions, positions_changed, error)
+                    values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [run.ok === true, run.mode, run.accounts, run.executions, run.new_executions, run.positions, run.positions_changed, run.error]);
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();

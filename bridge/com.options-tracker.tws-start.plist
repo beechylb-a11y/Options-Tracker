@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Open TWS before tonight's New York session (bridge/startTws.sh): Monday to Friday at
+     20:15 Mac local time (Melbourne: before every New York open, summer or winter).
+     It only opens the app; Vasa logs in. Skips weekends and NYSE holidays.
+     Install:  bash setup-autostart.sh tws-start
+     Run now:  launchctl start com.options-tracker.tws-start
+     Log:      /tmp/tws-start.log
+     If TWS is installed somewhere unusual, set TWS_APP below to the .app's full path. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.options-tracker.tws-start</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>startTws.sh</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/lewis/Options-Tracker/bridge</string>
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>2</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>3</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>4</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>15</integer></dict>
+        <dict><key>Weekday</key><integer>5</integer><key>Hour</key><integer>20</integer><key>Minute</key><integer>15</integer></dict>
+    </array>
+    <key>StandardOutPath</key>
+    <string>/tmp/tws-start.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/tws-start.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+        <key>NODE_BIN</key>
+        <string>/usr/local/bin/node</string>
+        <key>TWS_TZ</key>
+        <string>America/New_York</string>
+        <key>TWS_APP</key>
+        <string></string>
+    </dict>
+</dict>
+</plist>

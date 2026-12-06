@@ -4,6 +4,7 @@
 #   bash setup-autostart.sh                  # bridge + ngrok (the original setup)
 #   bash setup-autostart.sh autotrack        # just the autotrack service
 #   bash setup-autostart.sh bridge autotrack tws-capture ngrok
+#   bash setup-autostart.sh tws-start        # open TWS on weekday evenings (Dec 2026)
 #
 # The .plist files in the repo are templates: they say /Users/lewis and
 # /usr/local/bin/node. Copying one as-is makes launchctl fail with
@@ -49,5 +50,5 @@ echo ""
 echo "=== Status (a number in the first column = running) ==="
 launchctl list | grep options-tracker
 echo ""
-echo "Logs: /tmp/ib-bridge.log · /tmp/ngrok.log · /tmp/autotrack.log"
+echo "Logs: /tmp/ib-bridge.log · /tmp/ngrok.log · /tmp/autotrack.log · /tmp/tws-capture.log · /tmp/tws-start.log"
 echo "Stop one: launchctl unload ~/Library/LaunchAgents/com.options-tracker.<name>.plist"
