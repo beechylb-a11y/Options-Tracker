@@ -45,7 +45,7 @@ describe('bridge marketHours', async () => {
 });
 
 describe('bridge capture heartbeat', async () => {
-  const { writeHeartbeat } = await import('../../../bridge/captureTws.js');
+  const { writeHeartbeat } = await import('../../../bridge/captureHeartbeat.js');
   const run = { ok: null, market: 'weekend', tws_connected: false, mode: null, accounts: null,
     executions: 0, new_executions: 0, positions: 0, positions_changed: false, error: 'market weekend, TWS not running (expected)' };
 
