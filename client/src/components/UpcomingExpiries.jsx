@@ -3,8 +3,10 @@ import { api } from '../utils/api';
 import { ticketExpiry, daysBetweenYmd } from '../utils/ticketExpiry';
 import { strategyName } from '../utils/positionMatch';
 import { tradingSession } from '../engine/session';
-import { exitRuleFor } from '../engine/data';
 import { marketClock } from '../engine/marketClock';
+import { closeByFor, buildExpiryModel } from '../utils/expiryTimeline';
+import ExpiryTimeline from './ExpiryTimeline';
+import ExpiryCalendar from './ExpiryCalendar';
 
 // ── Upcoming expiries (Oct 2026) ──
 // Every open and working ticket with its days to expiry, nearest first. It used to
@@ -14,10 +16,6 @@ import { marketClock } from '../engine/marketClock';
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fmt = y => `${+y.slice(6, 8)} ${MON[+y.slice(4, 6) - 1]}`;
-const addDays = (y, n) => {
-  const d = new Date(Date.UTC(+y.slice(0, 4), +y.slice(4, 6) - 1, +y.slice(6, 8)) + n * 86400000);
-  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
-};
 const TONE = { red: ['var(--c-2d0f11)', 'var(--c-f85149)'], amber: ['var(--c-1f1a0d)', 'var(--c-e3b341)'], blue: ['var(--c-0c1d36)', 'var(--c-58a6ff)'], grey: ['var(--c-161b22)', 'var(--c-a8b2be)'] };
 
 /** One row's badge and note from its expiry, engine and the clock. */
@@ -33,17 +31,30 @@ export function expiryRow({ expiry, engine, strategy, todayYmd, clock }) {
         : 'expires today — exit by 15:00 New York' };
   }
   if (/45/.test(engine || '')) {
-    const rule = exitRuleFor('45DTE', strategy);
-    const closeDte = rule.closeDte || 21;
-    const left = dte - closeDte;
-    const closeOn = addDays(expiry, -closeDte);
-    if (left <= 0) return { dte, badge: `${dte}d`, tone: 'red', note: `past the ${closeDte}-DTE close — manage or close now` };
-    return { dte, badge: `${dte}d`, tone: left <= 5 ? 'amber' : 'blue', note: `close by ${fmt(closeOn)} (${closeDte} DTE) — in ${left}d` };
+    // The close-by is a trading day: 21 DTE before a 15 Jan expiry is Christmas (Dec 2026).
+    const cb = closeByFor({ expiry, engine, strategy });
+    const { closeDte, moved, earlyClose } = cb;
+    const left = daysBetweenYmd(todayYmd, cb.ymd);
+    if (left < 0) return { dte, badge: `${dte}d`, tone: 'red', note: `past the ${closeDte}-DTE close — manage or close now` };
+    if (left === 0) return { dte, badge: `${dte}d`, tone: 'red', note: `close today (${closeDte} DTE)${earlyClose ? ` · ${earlyClose} close` : ''}` };
+    const why = moved ? (moved.reason === 'weekend' ? `; ${fmt(moved.from)} is a weekend` : `; ${fmt(moved.from)} closed, ${moved.reason}`) : '';
+    return { dte, badge: `${dte}d`, tone: left <= 5 ? 'amber' : 'blue',
+      note: `close by ${fmt(cb.ymd)} (${closeDte} DTE${why}) — in ${left}d${earlyClose ? ` · ${earlyClose} close` : ''}` };
   }
   return { dte, badge: `${dte}d`, tone: dte <= 2 ? 'amber' : 'blue', note: `expires ${fmt(expiry)}` };
 }
 
-export default function UpcomingExpiries({ authenticated, account }) {
+const VIEWS = ['Timeline', 'Calendar', 'List'];
+const readView = () => { try { const v = localStorage.getItem('expiryView'); return VIEWS.map(x => x.toLowerCase()).includes(v) ? v : 'timeline'; } catch (e) { return 'timeline'; } };
+
+/**
+ * @param views   show the Timeline / Calendar / List switch (the Vision Expiring tab);
+ *                without it, the list alone (the Solid dashboard's narrow card)
+ * @param onOpen  a lane or day pill clicked: open the trade (Open tab)
+ */
+export default function UpcomingExpiries({ authenticated, account, views = false, onOpen = null }) {
+  const [view, setViewState] = useState(readView);
+  const setView = v => { setViewState(v); try { localStorage.setItem('expiryView', v); } catch (e) { /* private mode */ } };
   const [rows, setRows] = useState(null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const id = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(id); }, []);
@@ -75,7 +86,7 @@ export default function UpcomingExpiries({ authenticated, account }) {
         const d = (decisions || []).find(x => (o.timestamp && x.Timestamp === o.timestamp) || Number(x._rowIndex) === Number(o.ticketRef));
         const e = d ? ticketExpiry(d, decisions, { raw, todayYmd, qtyOpen: Number(o.qtyOpen) || 1 }) : null;
         return { key: o.ticketRef, underlying: o.underlying, strategy: strategyName(o.strategy) || o.strategy, engine: o.engine,
-          legs: o.legs, qtyOpen: o.qtyOpen, status: o.status, expiry: e ? e.expiry : null, source: e ? e.source : null };
+          legs: o.legs, qtyOpen: o.qtyOpen, status: o.status, entryDate: o.entryDate, account: o.account, expiry: e ? e.expiry : null, source: e ? e.source : null };
       });
       if (!dead) setRows(list);
     })();
@@ -87,30 +98,47 @@ export default function UpcomingExpiries({ authenticated, account }) {
   const shown = (rows || []).map(r => ({ ...r, ...expiryRow({ ...r, todayYmd, clock }) }))
     .sort((a, b) => (a.dte == null) - (b.dte == null) || (a.dte ?? 0) - (b.dte ?? 0));
 
+  const mode = views ? view : 'list';
+  const model = mode !== 'list' && rows && rows.length ? buildExpiryModel(rows, todayYmd) : null;
+
+  const list = !shown.length ? <div className="text-text-faint text-sm py-6 text-center">No open trades</div> : (
+    <div className="space-y-2">
+      {shown.map(r => {
+        const [bg, fg] = TONE[r.tone] || TONE.grey;
+        return (
+          <div key={r.key} data-testid="expiry-row" className="flex items-center gap-2"
+            title={`${r.underlying} ${r.strategy} · ${r.legs || ''}${r.expiry ? ` · expiry from ${r.source === 'legs' ? 'the logged legs' : r.source === 'tws' ? 'TWS' : r.source === 'roll' ? 'the ticket it was rolled from' : 'its session'}` : ''}`}>
+            <span className="mono text-[12px] font-bold rounded px-1.5 py-0.5 text-center" style={{ background: bg, color: fg, minWidth: 52 }}>{r.badge}</span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] truncate"><b>{r.underlying}</b> <span className="text-text-muted">{r.strategy}</span>
+                {r.status === 'Working' && <span className="text-[11px] ml-1" style={{ color: 'var(--c-bc8cff)' }}>working</span>}</div>
+              <div className="text-[11.5px]" style={{ color: r.tone === 'red' || r.tone === 'amber' ? fg : 'var(--c-8b949e)' }}>
+                {r.expiry ? `${fmt(r.expiry)} · ` : ''}{r.note}</div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="card" data-testid="upcoming-expiries">
-      <h3 className="text-sm font-medium text-text-muted mb-3">Upcoming Expiries</h3>
-      {rows == null ? <div className="text-text-faint text-sm">Loading…</div>
-        : !shown.length ? <div className="text-text-faint text-sm py-6 text-center">No open trades</div>
-        : (
-          <div className="space-y-2">
-            {shown.map(r => {
-              const [bg, fg] = TONE[r.tone] || TONE.grey;
-              return (
-                <div key={r.key} data-testid="expiry-row" className="flex items-center gap-2"
-                  title={`${r.underlying} ${r.strategy} · ${r.legs || ''}${r.expiry ? ` · expiry from ${r.source === 'legs' ? 'the logged legs' : r.source === 'tws' ? 'TWS' : r.source === 'roll' ? 'the ticket it was rolled from' : 'its session'}` : ''}`}>
-                  <span className="mono text-[12px] font-bold rounded px-1.5 py-0.5 text-center" style={{ background: bg, color: fg, minWidth: 52 }}>{r.badge}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] truncate"><b>{r.underlying}</b> <span className="text-text-muted">{r.strategy}</span>
-                      {r.status === 'Working' && <span className="text-[11px] ml-1" style={{ color: 'var(--c-bc8cff)' }}>working</span>}</div>
-                    <div className="text-[11.5px]" style={{ color: r.tone === 'red' || r.tone === 'amber' ? fg : 'var(--c-8b949e)' }}>
-                      {r.expiry ? `${fmt(r.expiry)} · ` : ''}{r.note}</div>
-                  </div>
-                </div>
-              );
-            })}
+      <div className="flex items-center gap-3 mb-3 flex-wrap">
+        <h3 className="text-sm font-medium text-text-muted" style={{ margin: 0 }}>{views ? 'Open trades' : 'Upcoming Expiries'}</h3>
+        {model && <span className="text-[12px] text-text-faint">next {model.weeks} weeks · New York sessions</span>}
+        {views && (
+          <div className="xt-seg vd-seg" role="group" aria-label="View" style={{ marginLeft: 'auto' }}>
+            {VIEWS.map(v => (
+              <button key={v} type="button" className={mode === v.toLowerCase() ? 'on' : ''} aria-pressed={mode === v.toLowerCase()}
+                onClick={() => setView(v.toLowerCase())}>{v}</button>
+            ))}
           </div>
         )}
+      </div>
+      {rows == null ? <div className="text-text-faint text-sm">Loading…</div>
+        : mode === 'list' || !model ? list
+        : mode === 'calendar' ? <ExpiryCalendar model={model} onOpen={onOpen} />
+        : <ExpiryTimeline model={model} onOpen={onOpen} />}
       <div className="text-[11px] text-text-faint mt-3">New York {clock.time} {clock.date} · {clock.status.toLowerCase()}</div>
     </div>
   );

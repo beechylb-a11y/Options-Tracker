@@ -288,7 +288,7 @@ export default function Dashboard({ authenticated, account, accounts = [], onAcc
       {/* The macro calendar: its own place on Expiring; on Overview only when something
           is scheduled inside today's session. */}
       {(show('expiring') || (visionOn && dashTab === 'overview')) && <EventBanner onlyIfToday={visionOn && dashTab === 'overview'} />}
-      {visionOn && dashTab === 'expiring' && <UpcomingExpiries authenticated={authenticated} account={account} />}
+      {visionOn && dashTab === 'expiring' && <UpcomingExpiries authenticated={authenticated} account={account} views onOpen={() => setDashTab('open')} />}
 
       {/* Live first: the open positions board is the only thing on the Dashboard that
           can still change, and it carries the open P&L, risk against the cap and what
