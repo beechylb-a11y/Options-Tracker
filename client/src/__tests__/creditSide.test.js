@@ -50,10 +50,13 @@ describe('firstHour', () => {
 });
 
 describe('entryWindow', () => {
-  it('first hour waits, 10:30–12:30 is the window, later is late', () => {
+  it('first hour waits, 10:45–11:00 is the window (8 Dec 2026), later is late', () => {
     expect(entryWindow(9 * 60 + 45).state).toBe('first-hour');
-    expect(entryWindow(11 * 60).state).toBe('window');
-    expect(entryWindow(13 * 60 + 10).label).toBe('Range half gone');
+    expect(entryWindow(10 * 60 + 35).state).toBe('early');
+    expect(entryWindow(10 * 60 + 45).state).toBe('window');
+    expect(entryWindow(10 * 60 + 59).label).toBe('Entry window 10:45–11:00');
+    expect(entryWindow(11 * 60).state).toBe('late');
+    expect(entryWindow(13 * 60 + 10).label).toBe('Past the 10:45–11:00 entry window');
     expect(entryWindow(15 * 60 + 10).state).toBe('last');
   });
 });

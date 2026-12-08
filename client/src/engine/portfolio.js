@@ -17,6 +17,7 @@ import { bsPrice, RATE, divYieldOf } from './payoffCurve.js';
 import { exposure, STATUS } from './fills.js';
 import { eventsInWindow } from './events.js';
 import { exitRuleFor, STOP_LOSS_PCT } from './data.js';
+import { exit0 } from './rules0.js';
 import { matchTicketLegs, legsFromNotes, strategyName } from '../utils/positionMatch.js';
 import { normalisePosition, stopToPrice, targetToPrice, pnlAt, withEntryFill } from '../utils/ticketMath.js';
 import { rollChain, rolledFromRef } from './rollChain.js';
@@ -402,8 +403,11 @@ export function attention(book, { risks = {}, reviews = {}, planOf = () => null,
       continue;
     }
     if (p.engine === '0DTE' && p.expiry === w.ymd && w.min < 16 * 60) {
-      if (w.min >= 15 * 60) push(p, 'red', 'Past 15:00 — close the 0DTE', `${name}: the plan closes 0DTE by 15:00 New York. Gamma is at its worst into the bell.`, 'sell');
-      else if (w.min >= 14 * 60 + 30) push(p, 'amber', `Close by 15:00 (${15 * 60 - w.min} min)`, `${name}: time exit coming up.`, 'sell');
+      // Exit times (rules0.js, 8 Dec 2026): into shares close 15:30–15:45; cash settled
+      // is held to the 16:00 settlement, so it raises nothing here.
+      const ex0 = exit0(p.underlying);
+      if (!ex0.hold && w.min >= ex0.exitMin) push(p, 'red', `Past ${ex0.exitEt} — close the 0DTE`, `${name}: settles into shares — the plan closes it by ${ex0.exitEt} New York, before assignment at the bell.`, 'sell');
+      else if (!ex0.hold && w.min >= ex0.windowMin) push(p, 'amber', `Close by ${ex0.exitEt} (${ex0.exitMin - w.min} min)`, `${name}: close window ${ex0.windowEt}–${ex0.exitEt}.`, 'sell');
     }
     // A 45DTE with live quotes has the full check-up (stop, target, time stop,
     // tested strikes, rolls): use its call and nothing else, so one trade does not

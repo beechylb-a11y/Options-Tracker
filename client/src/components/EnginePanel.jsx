@@ -7,6 +7,7 @@ import { normalisePosition, planText, savePlan } from '../utils/ticketMath';
 import ReactDOM from 'react-dom';
 import { edgePassVerdict } from '../engine/edgeGate';
 import { calc0DTE } from '../engine/calc0dte';
+import { exit0 } from '../engine/rules0';
 import { gammaCheckOf } from '../engine/gammaCheck';
 import { calc45DTE } from '../engine/calc45dte';
 import { UNDERLYING_LIST, resolveCashType, exitRuleFor, EXIT_RULES } from '../engine/data';
@@ -1317,25 +1318,26 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
 
   // 45DTE close-by line for the logged exit plan: N DTE on the (front) expiry and the
   // calendar date that falls on.
-  // 0DTE: the managed exit is 15:00 ET; the hours box is "3pm ET minus now".
-  // A strategy with a time exit (iron fly: 13:30 ET, Nov 2026) is out by then instead.
+  // 0DTE exit times (rules0.js, 8 Dec 2026): cash settled is held to the 16:00
+  // settlement; into shares closes between 15:30 and 15:45. (Until 8 Dec: out by 15:00,
+  // iron fly by 13:30.) A strategy rule with its own closeEt still wins.
   function exitWhen0() {
-    // Held to expiry (cash-settled debit verticals, Dec 2026): no time exit — it settles at the bell.
-    if (exitPlan && exitPlan.hold) {
+    const ex0 = exit0(i0.underlying);
+    if ((exitPlan && exitPlan.hold) || ex0.hold) {
       const h = parseFloat(i0.hours);
-      return { label: 'hold to the 16:00 ET close', hours: isFinite(h) && h >= 0 ? h : null, sub: 'settles in cash — no time exit' };
+      return { label: 'hold to the 16:00 settlement', closeEt: '16:00', hours: isFinite(h) && h >= 0 ? h : null, sub: 'settles in cash — no time exit' };
     }
-    const closeEt = exitRuleFor('0DTE', effectiveStrat).closeEt;
-    if (closeEt) {
-      const [hh, mm] = closeEt.split(':').map(Number);
-      const left = (hh * 60 + mm - nyMinutes()) / 60;
-      return { label: `exit by ${closeEt} ET`, hours: left > 0 ? left : 0, sub: 'time exit — close whatever the P&L' };
-    }
-    const h = parseFloat(i0.hours);
-    return { label: 'exit by 15:00 ET', hours: isFinite(h) && h >= 0 ? h : null };
+    const closeEt = exitRuleFor('0DTE', effectiveStrat).closeEt || ex0.exitEt;
+    const [hh, mm] = closeEt.split(':').map(Number);
+    const left = (hh * 60 + mm - nyMinutes()) / 60;
+    return { label: `exit by ${closeEt} ET`, closeEt, hours: left > 0 ? left : 0, sub: `close window ${ex0.windowEt}–${closeEt} — settles into shares` };
   }
   function planCloseBy() {
-    if (is0) { const closeEt = exitRuleFor('0DTE', effectiveStrat).closeEt; return closeEt ? { closeEt } : null; }
+    if (is0) {
+      const ex0 = exit0(i0.underlying);
+      const closeEt = exitRuleFor('0DTE', effectiveStrat).closeEt || (ex0.hold ? null : ex0.exitEt);
+      return closeEt ? { closeEt } : null;
+    }
     if (!exitPlan || !exitPlan.closeDte) return null;
     const exp = isTimeSpread ? nearExp : singleExp;
     const ymd = exp ? addDaysYmd(exp, -exitPlan.closeDte) : null;
@@ -2140,7 +2142,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
     if (net == null) return null;
     const ex = exitWhen0();
     const exitH = ex && ex.hours != null && !ses.isNextSession ? ex.hours : Math.max(0, bellH - 1);
-    const closeEt = (ex && ex.label ? ex.label.replace(/^exit by /, '').replace(/ ET$/, '') : '15:00');
+    const closeEt = (ex && ex.closeEt) || exit0(i0.underlying).exitEt;
     const lo = isFinite(r.payoff.plotMin) ? r.payoff.plotMin : spot * 0.98;
     const hi = isFinite(r.payoff.plotMax) ? r.payoff.plotMax : spot * 1.02;
     return { cl: withLegIdx(cl, r.legs), net, netSource: source, spot, lo, hi, nearDte: T, closeDay: Math.min(T, exitH * INTRADAY_DAYS_PER_HOUR), closeEt,

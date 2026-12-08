@@ -288,7 +288,7 @@ export function MonthPace({ trades, monthISO, target, todayISO }) {
 }
 
 // ── Journal · Idea 3: weeks as stories ──
-export function WeekCards({ trades, cutoff = '12:00' }) {
+export function WeekCards({ trades, cutoff = '11:00' }) {
   const weeks = useMemo(() => weekCards(trades, { cutoff, limit: 4 }), [trades, cutoff]);
   if (!weeks.length) return <Empty>No closed engine trades yet.</Empty>;
   return (

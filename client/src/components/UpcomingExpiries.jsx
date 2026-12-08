@@ -4,6 +4,7 @@ import { ticketExpiry, daysBetweenYmd } from '../utils/ticketExpiry';
 import { strategyName } from '../utils/positionMatch';
 import { tradingSession } from '../engine/session';
 import { marketClock } from '../engine/marketClock';
+import { exit0 } from '../engine/rules0';
 import { closeByFor, buildExpiryModel } from '../utils/expiryTimeline';
 import ExpiryTimeline from './ExpiryTimeline';
 import ExpiryCalendar from './ExpiryCalendar';
@@ -19,16 +20,21 @@ const fmt = y => `${+y.slice(6, 8)} ${MON[+y.slice(4, 6) - 1]}`;
 const TONE = { red: ['var(--c-2d0f11)', 'var(--c-f85149)'], amber: ['var(--c-1f1a0d)', 'var(--c-e3b341)'], blue: ['var(--c-0c1d36)', 'var(--c-58a6ff)'], grey: ['var(--c-161b22)', 'var(--c-a8b2be)'] };
 
 /** One row's badge and note from its expiry, engine and the clock. */
-export function expiryRow({ expiry, engine, strategy, todayYmd, clock }) {
+export function expiryRow({ expiry, engine, strategy, underlying, todayYmd, clock }) {
   if (!expiry) return { dte: null, badge: '?', tone: 'grey', note: 'expiry not known — log the legs, or open it with the bridge on' };
   const dte = daysBetweenYmd(todayYmd, expiry);
   if (dte < 0) return { dte, badge: 'expired', tone: 'red', note: `expired ${fmt(expiry)} — record the close` };
   if (dte === 0) {
+    // 0DTE exit times (rules0.js, 8 Dec 2026): cash settled held to the 16:00 settlement,
+    // into shares closed 15:30–15:45.
     const ph = clock && clock.phase;
+    const ex0 = exit0(underlying);
+    if (ex0.hold) return { dte, badge: 'today', tone: 'red',
+      note: ph === 'after' ? 'settled at the close — record it' : 'expires today — held to the 16:00 settlement' };
     return { dte, badge: 'today', tone: 'red',
-      note: ph === 'late' || ph === 'after' ? 'past the 0DTE exit — close it'
+      note: ph === 'late' ? `close window — out by ${ex0.exitEt}` : ph === 'after' ? 'past the 0DTE close — check for assignment'
         : ph === 'open' ? clock.detail.split(' · ')[0]
-        : 'expires today — exit by 15:00 New York' };
+        : `expires today — close ${ex0.windowEt}–${ex0.exitEt} New York` };
   }
   if (/45/.test(engine || '')) {
     // The close-by is a trading day: 21 DTE before a 15 Jan expiry is Christmas (Dec 2026).

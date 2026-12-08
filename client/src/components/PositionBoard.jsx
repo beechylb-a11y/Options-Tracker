@@ -226,7 +226,7 @@ function MiniStrip({ row }) {
   );
 }
 
-// 0DTE: hours to the 15:00 exit (to the bell once past it), and how it settles.
+// 0DTE: hours to the exit (rules0.js: 15:45 into shares, the 16:00 settlement cash settled), and how it settles.
 function ClockRing0({ row }) {
   const toExit = row.minutesToExit, toBell = row.minutesToBell;
   const pastExit = toExit != null && toExit <= 0;
@@ -247,7 +247,7 @@ function ClockRing0({ row }) {
         <text x="20" y="24" textAnchor="middle" fontSize={txt.length > 3 ? 10 : 11.5} fontWeight="800" fill={C.text} fontFamily="JetBrains Mono,monospace">{txt}</text>
       </svg>
       <div style={{ fontSize: 11.5, lineHeight: 1.35, color: C.grey }}>
-        <div className="mono" style={{ color: col, fontWeight: 700 }}>{pastExit ? (row.exitEt && row.exitEt !== '15:00' ? `past ${row.exitEt} exit` : row.settle === 'shares' ? 'out by 15:45' : 'bell 16:00') : `exit ${row.exitEt || '15:00'}`}</div>
+        <div className="mono" style={{ color: col, fontWeight: 700 }}>{pastExit ? (row.settle === 'cash' ? 'settling 16:00' : row.exitEt ? `past ${row.exitEt} close` : 'out by 15:45') : row.settle === 'cash' ? 'hold to 16:00' : `close by ${row.exitEt || '15:45'}`}</div>
         <div>{row.settle === 'cash' ? 'cash settled' : row.settle === 'shares' ? 'into shares' : ''}</div>
       </div>
     </div>

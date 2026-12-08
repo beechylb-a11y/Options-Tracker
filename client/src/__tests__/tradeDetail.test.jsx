@@ -11,15 +11,20 @@ const fly = { engine: '0DTE', strategy: 'Iron Butterfly', underlying: 'SPX', liv
 describe('payoff series', () => {
   it('0DTE iron fly: expiry, now and 15:00 curves, break-evens, the move left', () => {
     const s = payoffSeries(fly, legs0, 6751, { now: NOW });
-    expect(s.exitLabel).toBe('At 15:00');
+    // SPX is cash settled: held to the 16:00 settlement (rules0.js, 8 Dec 2026), so no exit curve.
+    expect(s.exitLabel).toBeNull();
+    expect(s.exit).toBeNull();
     expect(Math.round(s.maxProfit)).toBe(2450);                       // credit kept at the body
     expect(Math.round(s.maxLoss)).toBe(-1550);                        // 40 wide − 24.50
     expect(s.breakevens.map(b => Math.round(b * 2) / 2)).toEqual([6715.5, 6764.5]);
     expect(s.sd).toBeGreaterThan(10);
     expect(s.sd).toBeLessThan(40);
-    // time decay: worth more at 15:00 than now with price at the body, all at expiry
-    expect(s.exitAt(6740)).toBeGreaterThan(s.nowAt(6740));
-    expect(s.expiryAt(6740)).toBeGreaterThan(s.exitAt(6740));
+    // Into shares: the 15:45 close curve. Time decay: worth more at 15:45 than now with
+    // price at the body, all at expiry.
+    const q = payoffSeries({ ...fly, underlying: 'SPY' }, legs0, 6751, { now: NOW });
+    expect(q.exitLabel).toBe('At 15:45');
+    expect(q.exitAt(6740)).toBeGreaterThan(q.nowAt(6740));
+    expect(q.expiryAt(6740)).toBeGreaterThan(q.exitAt(6740));
     const w = whereIsPrice(s, 6751);
     expect(w.near).toMatchObject({ body: true, strike: 6740 });
     expect(w.near.away).toBeCloseTo(11, 6);

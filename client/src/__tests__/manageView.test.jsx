@@ -36,14 +36,19 @@ describe('stream quotes in the option-greeks shape', () => {
 });
 
 describe('position curve', () => {
-  it('0DTE: trading clock to the bell, the 15:00 exit, and the now curve through the market mark', () => {
+  it('0DTE: trading clock to the bell, the exit (SPX held to 16:00), and the now curve through the market mark', () => {
     expect(IDPH).toBeCloseTo(INTRADAY_DAYS_PER_HOUR, 12);
     const r = positionRisk(fly, liveQuotesFor(fly, quotesFor(fly)), { now: NOW });
     const c = positionCurve(fly, r.legs, r.spot, { now: NOW });
     expect(c.intraday).toBe(true);
-    expect(c.closeEt).toBe('15:00');
+    // Cash settled: held to the 16:00 settlement (rules0.js, 8 Dec 2026), so the close is the bell.
+    expect(c.closeEt).toBe('16:00');
     expect(c.nearDte).toBeCloseTo((5 + 22 / 60) * IDPH, 6);
-    expect(c.closeDay).toBeCloseTo((4 + 22 / 60) * IDPH, 6);
+    expect(c.closeDay).toBeCloseTo((5 + 22 / 60) * IDPH, 6);
+    // Into shares: out by 15:45.
+    const cq = positionCurve({ ...fly, underlying: 'SPY' }, r.legs, r.spot, { now: NOW });
+    expect(cq.closeEt).toBe('15:45');
+    expect(cq.closeDay).toBeCloseTo((5 + 7 / 60) * IDPH, 6);
     // same value now as the calendar-time model on the same live IVs
     const s = payoffSeries(fly, r.legs, r.spot, { now: NOW });
     expect(pnlAt(c.cl, 6751, c.net, 0)).toBeCloseTo(s.nowAt(6751), 0);
@@ -51,7 +56,7 @@ describe('position curve', () => {
     // before the open the clock starts at 09:30, not at 08:00
     const pre = positionCurve(fly, r.legs, r.spot, { now: new Date('2026-10-21T12:00:00Z') });
     expect(pre.nearDte).toBeCloseTo(6.5 * IDPH, 6);
-    expect(pre.closeDay).toBeCloseTo(5.5 * IDPH, 6);
+    expect(pre.closeDay).toBeCloseTo(6.5 * IDPH, 6);
   });
   it('45DTE: all lots, the planned close, and the banked roll money', () => {
     const legs = [[699, 'P', 1], [709, 'P', -1], [755, 'C', -1], [765, 'C', 1]].map(([strike, right, qty]) => ({ strike, right, qty, expiry: '20261120', iv: 21 }));

@@ -43,7 +43,10 @@ describe('ticket expiry', () => {
       .toMatchObject({ dte: 30, badge: '30d', tone: 'blue', note: 'close by 30 Oct (21 DTE) — in 9d' });
     expect(expiryRow({ expiry: '20261120', engine: '45DTE', strategy: 'Iron Condor - Normal', todayYmd: '20261027' }).tone).toBe('amber');
     expect(expiryRow({ expiry: '20261021', engine: '0DTE', todayYmd: '20261021', clock: marketClock(new Date('2026-10-21T14:38:00Z')) }))
-      .toMatchObject({ badge: 'today', note: '4h 22m to the 15:00 exit' });
+      .toMatchObject({ badge: 'today', note: '4h 52m to the 15:30 0DTE close' });
+    // Cash settled: held to the 16:00 settlement (rules0.js, 8 Dec 2026).
+    expect(expiryRow({ expiry: '20261021', engine: '0DTE', underlying: 'SPX', todayYmd: '20261021', clock: marketClock(new Date('2026-10-21T14:38:00Z')) }).note)
+      .toBe('expires today — held to the 16:00 settlement');
     expect(expiryRow({ expiry: '20261020', engine: '0DTE', todayYmd: '20261021' }).badge).toBe('expired');
     expect(expiryRow({ expiry: null }).badge).toBe('?');
   });
@@ -69,7 +72,7 @@ describe('dashboard', () => {
     render(<UpcomingExpiries authenticated account="all" />);
     await waitFor(() => expect(screen.getAllByTestId('expiry-row').length).toBe(2));
     const rows = screen.getAllByTestId('expiry-row').map(e => e.textContent);
-    expect(rows[0]).toMatch(/todaySPX Iron Butterfly.*4h 22m to the 15:00 exit/);
+    expect(rows[0]).toMatch(/todaySPX Iron Butterfly.*held to the 16:00 settlement/);
     expect(rows[1]).toMatch(/30dQQQ Iron Condor - Normal20 Nov · close by 30 Oct \(21 DTE\) — in 9d/);
   });
 });

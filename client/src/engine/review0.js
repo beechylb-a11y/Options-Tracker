@@ -21,6 +21,7 @@
 import { normalisePosition, targetToPrice, stopToPrice, pnlAt } from '../utils/ticketMath';
 import { exitRuleFor, STOP_LOSS_PCT } from './data';
 import { payoffShape } from './positionPlan';
+import { exit0 } from './rules0.js';
 
 const CASH = /^(SPX|SPXW|XSP|NDX|NDXP|RUT|RUTW|VIX|DJX|OEX|XEO)$/i;
 export const cashSettled = u => CASH.test(String(u || '').trim());
@@ -42,7 +43,9 @@ export function expiredBefore(legs, at = new Date()) {
   return ex.every(e => e < today);
 }
 
-const T = { exitWindow: 14 * 60 + 30, exit: 15 * 60, lastCall: 15 * 60 + 45, bell: 16 * 60 };
+// The close window and settlement times are in rules0.js (8 Dec 2026); lastCall is the
+// latest a share-settled 0DTE should still be open.
+const T = { lastCall: 15 * 60 + 45, bell: 16 * 60 };
 const money = v => (v >= 0 ? '+$' : '−$') + Math.abs(Math.round(v)).toLocaleString();
 
 /**
@@ -94,12 +97,14 @@ export function review0(p) {
   const near = [...shorts].sort((a, b) => Math.abs(a.away) - Math.abs(b.away))[0] || null;
   const cash = cashSettled(underlying);
   const mins = nyMinutes(now.at || new Date());
-  // A strategy with a time exit (iron fly 13:30 ET, Nov 2026) is out by then.
+  // Exit times (rules0.js, 8 Dec 2026): into shares, close between 15:30 and 15:45; cash
+  // settled, hold to the 16:00 settlement. A strategy rule with its own closeEt still wins.
+  const ex0 = exit0(underlying);
   const closeEt = rule0.closeEt || null;
-  const exitMin = closeEt ? (([h, m]) => h * 60 + m)(closeEt.split(':').map(Number)) : T.exit;
-  const exitEt = closeEt || '15:00';
+  const exitMin = closeEt ? (([h, m]) => h * 60 + m)(closeEt.split(':').map(Number)) : ex0.exitMin;
+  const exitEt = closeEt || ex0.exitEt;
   const toExit = exitMin - mins, toBell = T.bell - mins, toLastCall = T.lastCall - mins;
-  const phase = mins >= T.bell || pastExpiry ? 'settled' : mins >= T.lastCall ? 'last' : mins >= T.exit ? 'after-exit' : mins >= T.exitWindow ? 'exit-window' : 'open';
+  const phase = mins >= T.bell || pastExpiry ? 'settled' : mins >= T.lastCall ? 'last' : mins >= ex0.windowMin ? 'exit-window' : 'open';
 
   out.metrics = {
     pnl$, pnlShare: +pnlShare.toFixed(4), target$, targetPrice, stop$, stopPrice, stopPct, targetLabel: `${rule.target}% of ${rule.basis === 'entry' ? 'the entry' : 'max profit'}`,
@@ -147,8 +152,8 @@ export function review0(p) {
       if (shorts.some(s => s.itm || s.pressured)) S.push(`A short call assigned leaves you short ${100 * q} shares per short strike overnight (a short put, long ${100 * q}) — on margin, at tomorrow's open.`);
       return out;
     }
-    if (phase === 'after-exit' || phase === 'exit-window') {
-      act('watch', 'amber', phase === 'after-exit' ? 'Past the 15:00 exit — close by 15:45 at the latest' : 'Exit window — plan to be out by 15:00, 15:45 at the latest');
+    if (phase === 'exit-window') {
+      act('watch', 'amber', 'Close window — close between 15:30 and 15:45');
       S.push(gammaLine);
       if (keepLine) S.push(keepLine);
       S.push(`${underlying} settles into shares: don't hold an in-the-money short into the bell — assignment means a stock position on margin overnight.`);
@@ -158,23 +163,17 @@ export function review0(p) {
     // Cash settled: letting it expire is a real choice once the bell is close.
     const safe = near ? (now.sd > 0 ? Math.abs(near.away) > 1.0 * now.sd : Math.abs(near.away) > now.spot * 0.004) && !near.itm : true;
     const settleBetter = atExpiry$ != null && atExpiry$ >= pnl$;
-    if (phase === 'last' || phase === 'after-exit') {
+    // From 15:30 the plan holds a cash-settled 0DTE to the 16:00 settlement (rules0.js).
+    if (phase === 'last' || phase === 'exit-window') {
       if (safe && settleBetter) {
-        act('hold', 'green', `Let it settle — cash settled, worth ${money(atExpiry$)} if price stays here`);
+        act('hold', 'green', `Hold to settlement — cash settled, worth ${money(atExpiry$)} if price stays here`);
         S.push(`No assignment on ${underlying}: it settles in cash at the close. Price is ${near ? Math.abs(near.away).toFixed(1) + ' from the nearest short' : 'away from the strikes'}, so closing would only pay the spread and commission.`);
         return out;
       }
-      act('watch', 'amber', near && near.itm ? 'Through a short — close or let it settle' : 'Near a strike into the close — close or let it settle');
+      act('watch', 'amber', near && near.itm ? 'Through a short — the plan holds to settlement' : 'Near a strike into the close — the plan holds to settlement');
       S.push(gammaLine);
       if (keepLine) S.push(keepLine);
-      S.push(`${underlying} is cash settled — no assignment, so letting it expire is fine if you accept where it settles (${money(atExpiry$ ?? pnl$)} at this price).`);
-      return out;
-    }
-    if (phase === 'exit-window') {
-      act('watch', 'amber', 'Exit window — 15:00 managed exit');
-      S.push(gammaLine);
-      if (keepLine) S.push(keepLine);
-      S.push(`Cash settled: if price is well clear of the strikes at 15:00, letting it expire is an option.`);
+      S.push(`${underlying} is cash settled: the 0DTE plan holds it to the 16:00 settlement (${money(atExpiry$ ?? pnl$)} at this price). Close it only to lock in where it is now.`);
       return out;
     }
   }

@@ -23,7 +23,8 @@ export const NYSE_HOLIDAYS = {
 };
 export const NYSE_EARLY_CLOSE = { '2026-11-27': 13 * 60, '2026-12-24': 13 * 60, '2027-11-26': 13 * 60 };
 
-const OPEN = 9 * 60 + 30, EXIT = 15 * 60, BELL = 16 * 60;
+// EXIT: the 0DTE close window opens at 15:30 (rules0.js, 8 Dec 2026; it was the 15:00 exit).
+const OPEN = 9 * 60 + 30, EXIT = 15 * 60 + 30, BELL = 16 * 60;
 const pad = n => String(n).padStart(2, '0');
 const isoOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -51,7 +52,7 @@ export function marketClock(at = new Date()) {
   const min = et.getHours() * 60 + et.getMinutes();
   const iso = isoOf(et);
   const bell = NYSE_EARLY_CLOSE[iso] || BELL;
-  const exit = Math.min(EXIT, bell - 60);
+  const exit = bell < BELL ? bell - 60 : EXIT;      // early close: an hour before the bell
   const base = { time: `${pad(et.getHours())}:${pad(et.getMinutes())}`, date: label(et), iso };
   const nxt = () => { const n = nextTradingDay(et); return { date: label(n), iso: isoOf(n) }; };
   const holiday = NYSE_HOLIDAYS[iso];
@@ -66,9 +67,9 @@ export function marketClock(at = new Date()) {
   if (min < OPEN) return { ...base, phase: 'pre', tone: 'blue', status: 'PRE-MARKET', detail: `opens in ${span(OPEN - min)}` };
   if (min < exit) {
     return { ...base, phase: 'open', tone: 'green', status: 'OPEN',
-      detail: `${span(exit - min)} to the ${pad(Math.floor(exit / 60))}:00 exit · ${span(bell - min)} to the bell${bell < BELL ? ' (early close)' : ''}` };
+      detail: `${span(exit - min)} to the ${pad(Math.floor(exit / 60))}:${pad(exit % 60)} 0DTE close · ${span(bell - min)} to the bell${bell < BELL ? ' (early close)' : ''}` };
   }
-  if (min < bell) return { ...base, phase: 'late', tone: 'amber', status: 'CLOSING', detail: `past the ${pad(Math.floor(exit / 60))}:00 0DTE exit · bell in ${span(bell - min)}` };
+  if (min < bell) return { ...base, phase: 'late', tone: 'amber', status: 'CLOSING', detail: `past the ${pad(Math.floor(exit / 60))}:${pad(exit % 60)} 0DTE close · bell in ${span(bell - min)}` };
   const n = nxt();
   return { ...base, phase: 'after', tone: 'grey', status: 'CLOSED', detail: `next session ${n.date}`, next: n };
 }

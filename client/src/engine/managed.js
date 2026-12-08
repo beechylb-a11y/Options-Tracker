@@ -1,7 +1,8 @@
 // ── Managed outcome of a shadow verdict (Oct 2026, learning loop step 3) ──
 //
 // Held to expiry is the easy number and the wrong one for how the trades are run:
-// 0DTE short premium is closed at 15–25% or by 15:00, 45DTE at 50% of max or 21 DTE.
+// 0DTE short premium is closed at 15–25%, else by 15:45 into shares or held to the 16:00
+// settlement cash settled (rules0.js, 8 Dec 2026; was 15:00); 45DTE at 50% of max or 21 DTE.
 // This walks the underlying's actual path, marks the position with the same models
 // the engines use, and exits at the first of: profit target, the 100%-of-premium
 // stop, or the planned time. Spread is paid on the way in and, for a managed exit,
@@ -15,6 +16,7 @@ import { bsPrice, RATE, divYieldOf } from './payoffCurve.js';
 import { valueAtExpiry } from './shadow.js';
 import { exitRuleFor, STOP_LOSS_PCT } from './data.js';
 import { DEFAULT_COMMISSION } from '../utils/commission.js';
+import { exit0 } from './rules0.js';
 
 const N = x => 0.5 * (1 + erf(x / Math.SQRT2));
 function erf(x) {
@@ -104,7 +106,7 @@ const etMinOfISO = iso => {
   const p = Object.fromEntries(ET.formatToParts(d).map(x => [x.type, x.value]));
   return { ymd: p.year + p.month + p.day, min: (p.hour === '24' ? 0 : +p.hour) * 60 + +p.minute };
 };
-const OPEN = 9 * 60 + 30, BELL = 16 * 60, EXIT0 = 15 * 60;
+const OPEN = 9 * 60 + 30, BELL = 16 * 60;
 
 /**
  * 0DTE managed outcome from the expiry day's 5-min bars.
@@ -129,14 +131,17 @@ export function managed0(row, bars) {
     : Number(inp.em) > 0 ? Number(inp.em) * Math.sqrt(hours0 / 6.5) : null;
   if (!(sd0 > 0)) return null;
   const sdAt = min => sd0 * Math.sqrt(Math.max(0, (BELL - min) / 60) / hours0);
-  const path = pts.filter(x => x.t.min > from && x.t.min <= EXIT0);
+  // Exit times (rules0.js, 8 Dec 2026): into shares out by 15:45; cash settled held to the bell.
+  const ex0 = exit0(row.underlying);
+  const path = pts.filter(x => x.t.min > from && x.t.min <= ex0.exitMin);
   if (!path.length) return null;
   const steps = path.map(x => ({ at: `${day} ${String(Math.floor(x.t.min / 60)).padStart(2, '0')}:${String(x.t.min % 60).padStart(2, '0')}`, value: value0(legs, x.S, sdAt(x.t.min)) }));
   const rule = exitRuleFor('0DTE', row.strategy);
   const ex = walkExit({ steps, entryNet: entry, target: rule.target, basis: rule.basis, maxPS: maxProfitPS(legs, entry) });
   if (!ex) return null;
   const hs = Number.isFinite(Number(row.entry_half_spread)) && row.entry_half_spread !== null ? Number(row.entry_half_spread) : 0;
-  const comm = commissionPerCt(legs, 2);
+  // Held to settlement: no closing commission.
+  const comm = commissionPerCt(legs, ex0.hold && ex.reason === 'time' ? 1 : 2);
   return { pnl: Math.round((ex.pnlPS - hs) * 100 - comm), reason: ex.reason, at: ex.at, commission: comm };
 }
 

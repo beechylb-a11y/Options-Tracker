@@ -314,9 +314,10 @@ export function mondayOf(iso) {
 /**
  * Week cards, newest first: { monday, label, total, trades, early: { kept, of } } where
  * `early` counts 0DTE entries made before cutoff (New York, "HH:MM") — the stated
- * "enter by 12:00" rule. Weeks are by close date.
+ * entry rule: by 11:00, the end of the 10:45–11:00 window (rules0.js, 8 Dec 2026; it was
+ * "enter by 12:00"). Weeks are by close date.
  */
-export function weekCards(trades, { cutoff = '12:00', limit = 4 } = {}) {
+export function weekCards(trades, { cutoff = '11:00', limit = 4 } = {}) {
   const g = new Map();
   for (const t of trades || []) {
     const k = mondayOf(t.closeDate);

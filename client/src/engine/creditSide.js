@@ -7,7 +7,7 @@
 //
 //   Entry time   The 09:30 open was the worst entry for both sides. The first hour takes
 //                ~20% off the move left but only ~14% off the priced range (tastylive's
-//                16Δ curve); after 10:30 they shrink together. Window 10:30–12:30; the
+//                16Δ curve); after 10:30 they shrink together. Window 10:30–12:30 until 8 Dec 2026, now 10:45–11:00 (rules0.js); the
 //                priced range is half gone by 13:00.
 //   Trend        Daily EMA 5/21/50 stack as of yesterday's close — the tastytrade chart.
 //                It barely predicts the day (closes up 53% of up-stack days vs 51% of
@@ -23,6 +23,8 @@
 //                spreads there held up best; n = 69–140, small).
 //
 // Pure. Every input can be missing; the read degrades to "no call" rather than guessing.
+
+import { ENTRY0 } from './rules0.js';
 
 export const FIRST_HOUR_FLAT = 0.15;            // % — inside this the first hour is "flat"
 
@@ -95,11 +97,13 @@ export function entryWindow(nyMin) {
   const h = (nyMin - 570) / 60;                 // hours since 09:30
   const left = Math.round(rangeLeft(h) * 100);
   if (nyMin < 570) return { state: 'pre', tone: 'grey', label: 'Before the open', left: 100 };
-  if (nyMin < 630) return { state: 'first-hour', tone: 'amber', label: 'First hour — wait for 10:30', left,
+  // Entry window 10:45–11:00 New York (rules0.js, 8 Dec 2026).
+  if (nyMin < 630) return { state: 'first-hour', tone: 'amber', label: `First hour — wait for ${ENTRY0.from}`, left,
     why: 'The open was the worst entry in the replay: the first hour moves the most, and waiting costs only ~14% of the range.' };
-  if (nyMin < 750) return { state: 'window', tone: 'green', label: 'Entry window 10:30–12:30', left };
-  if (nyMin < 900) return { state: 'late', tone: 'amber', label: nyMin >= 780 ? 'Range half gone' : 'Late — range shrinking fast', left,
-    why: 'By 13:00 the priced range is about half the open’s — less credit for the same tail risk.' };
+  if (nyMin < ENTRY0.fromMin) return { state: 'early', tone: 'amber', label: `Entry window opens at ${ENTRY0.from}`, left };
+  if (nyMin < ENTRY0.toMin) return { state: 'window', tone: 'green', label: `Entry window ${ENTRY0.from}–${ENTRY0.to}`, left };
+  if (nyMin < 900) return { state: 'late', tone: 'amber', label: `Past the ${ENTRY0.from}–${ENTRY0.to} entry window`, left,
+    why: 'The 0DTE plan enters between 10:45 and 11:00 New York. Later entries collect less of the range for the same tail risk.' };
   if (nyMin < 960) return { state: 'last', tone: 'red', label: 'Too late for new premium', left,
     why: 'Short premium sold in the last hour, and above all the last 30 minutes, lost money in tastylive’s work.' };
   return { state: 'closed', tone: 'grey', label: 'Market closed', left: 0 };

@@ -16,6 +16,7 @@
 
 import { exitRuleFor, STOP_LOSS_PCT } from './data.js';
 import { maxProfitPS, commissionPerCt } from './managed.js';
+import { exit0 } from './rules0.js';
 
 export const TRACK_V = 1;
 const r2 = x => Math.round(x * 100) / 100;
@@ -32,7 +33,7 @@ export const stampMin = t => { const s = String(t); return +s.slice(8, 10) * 60 
 export const stampLabel = t => { const s = String(t); return `${s.slice(8, 10)}:${s.slice(10, 12)}`; };
 const hhmmMin = s => { const [h, m] = String(s).split(':').map(Number); return h * 60 + m; };
 
-/** When the rule's time exit falls: 0DTE a clock time (15:00, or the rule's closeEt); 45DTE a date (closeDte before expiry). */
+/** When the rule's time exit falls: 0DTE a clock time (rules0.js: 15:45 into shares, the 16:00 settlement cash settled, or the rule's closeEt); 45DTE a date (closeDte before expiry). */
 export function timeExitOf(row) {
   const rule = exitRuleFor(row.engine, row.strategy);
   if (/45/.test(String(row.engine))) {
@@ -40,7 +41,7 @@ export function timeExitOf(row) {
     const d = new Date(Date.UTC(+e.slice(0, 4), +e.slice(4, 6) - 1, +e.slice(6, 8)) - (rule.closeDte || 21) * 864e5);
     return { ymd: d.toISOString().slice(0, 10).replace(/-/g, ''), min: 15 * 60 + 45 };
   }
-  return { ymd: String(row.expiry), min: hhmmMin(rule.closeEt || '15:00') };
+  return { ymd: String(row.expiry), min: rule.closeEt ? hhmmMin(rule.closeEt) : exit0(row.underlying).exitMin };
 }
 
 /**
