@@ -11,7 +11,7 @@
 import { tradingSession } from '../engine/session.js';
 import { nearestExpiry, addDaysYmd, dteBetween, fridaysFrom } from './expiries.js';
 import { shadowLegs } from '../engine/shadow.js';
-import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen } from '../engine/scanShadow.js';
+import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen, twsGreeksOf } from '../engine/scanShadow.js';
 
 const HDR = { 'ngrok-skip-browser-warning': '1' };
 
@@ -58,10 +58,13 @@ export function quotesFor(map, underlying, expiry) {
  * @param o.bridgeUrl  bridge base URL ('' → rows are model-priced)
  * @param o.post       async (payload) => any — writes one shadow row
  * @param o.source     'scan-app' | 'scan-auto'
- * @returns { rows, recorded, failed, quoted, duplicates, errors[] }
+ * @param o.greeks     0DTE: also ask TWS for each structure's greeks (autotrack, Dec 2026),
+ *                     best-ranked first, within greeksBudgetMs; the rest keep the modelled check
+ * @returns { rows, recorded, failed, quoted, duplicates, greeks, errors[] }
  */
 export async function recordScanResults({ mode, results, bridgeUrl = '', post, source, account = '', scanAt = new Date(),
-  fetchImpl = (typeof fetch !== 'undefined' ? fetch : null), engineCommit = null, rulesHash = null, now = new Date() } = {}) {
+  fetchImpl = (typeof fetch !== 'undefined' ? fetch : null), engineCommit = null, rulesHash = null, now = new Date(),
+  greeks = false, greeksBudgetMs = 120000 } = {}) {
   const is0 = mode === '0dte';
   // Outside the cash session a scan prices off the last close and dates itself to the
   // next session: nothing honest to record.
@@ -107,12 +110,29 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
     qmap = fq.map; quoteErr = fq.error;
     if (quoteErr) errors.push(`quotes: ${quoteErr}`);
   }
+  // TWS greeks per structure (Dec 2026): one /api/option-greeks call each, the same as
+  // a ticket's Fetch greeks, one at a time (the route sets the connection's market data
+  // type), best-ranked first, stopping at the budget. A miss leaves the modelled check.
+  const greekMap = new Map();
+  let greeksAsked = 0;
+  if (greeks && is0 && bridgeUrl && fetchImpl && plans.length) {
+    const t0 = Date.now();
+    for (const p of [...plans].sort((a, b) => a.rank - b.rank)) {
+      if (p.snap && !p.snap.ok) continue;
+      if (Date.now() - t0 > greeksBudgetMs) { errors.push(`greeks: budget reached after ${greeksAsked} of ${plans.length}`); break; }
+      greeksAsked++;
+      const legs = p.legs.map(l => ({ strike: l.strike, right: l.right, qty: l.qty }));
+      const d = await getJson(fetchImpl, `${bridgeUrl}/api/option-greeks?underlying=${encodeURIComponent(p.item.underlying)}&expiry=${p.expiry}&legs=${encodeURIComponent(JSON.stringify(legs))}`, 30000);
+      const g = twsGreeksOf(d);
+      if (g) greekMap.set(p, g);
+    }
+  }
   const rows = [];
   let recorded = 0, failed = 0, quoted = 0, duplicates = 0;
   for (const p of plans) {
     const quote = p.snap && !p.snap.ok ? null : comboFromQuotes(p.legs, quotesFor(qmap, p.item.underlying, p.expiry));
     const row = scanShadowRow({ mode, item: p.item, legs: p.legs, expiry: p.expiry, session, quote: quote && quote.ok ? quote : null,
-      source, scanAt, rank: p.rank, of: ranked.length, account, engineCommit, rulesHash, snap: p.snap, dte: p.dte });
+      source, scanAt, rank: p.rank, of: ranked.length, account, engineCommit, rulesHash, snap: p.snap, dte: p.dte, greeks: greekMap.get(p) || null });
     if (!row) continue;
     if (row.entrySource === 'quote') quoted++;
     rows.push(row);
@@ -121,5 +141,5 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
     try { const res = await post(row); if (res === null) duplicates++; else recorded++; }
     catch (e) { failed++; errors.push(`${row.underlying}: ${(e && e.message) || 'not saved'}`); }
   }
-  return { rows, recorded, failed, quoted, duplicates, errors };
+  return { rows, recorded, failed, quoted, duplicates, greeks: greekMap.size, errors };
 }

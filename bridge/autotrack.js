@@ -112,11 +112,13 @@ async function runScan(mode, slot) {
     const { mergedData } = await fetchScanData({ mode, underlyings: names, bridgeUrl: BRIDGE, cache: newScanCache() });
     // The hours actually left at this slot (Dec 2026): a 13:00 scan is not a full day.
     const results = computeScan(mode, names, mergedData, { session: tradingSession() });
+    // greeks: TWS's own greeks for each 0DTE structure (Dec 2026), so the gamma tests
+    // get the same numbers the live gate reads on every scan verdict, not only tickets.
     const r = await recordScanResults({ mode, results, bridgeUrl: BRIDGE, post: store.insertShadow, source: SCAN_SOURCE.auto,
-      account: ctx.account, engineCommit: ENGINE.commit, rulesHash: ENGINE.rules });
+      account: ctx.account, engineCommit: ENGINE.commit, rulesHash: ENGINE.rules, greeks: mode === '0dte' });
     Object.assign(run, { ok: true, results: results.length, recorded: r.recorded, quoted: r.quoted,
       error: [r.skipped, ...(r.errors || [])].filter(Boolean).join('; ') || null });
-    log(`scan ${mode} ${slot}: ${results.length} names, ${r.recorded} recorded (${r.quoted} with a real quote)${r.duplicates ? `, ${r.duplicates} already there` : ''}${run.error ? ' · ' + run.error : ''} · account ${ctx.account || '(none)'}`);
+    log(`scan ${mode} ${slot}: ${results.length} names, ${r.recorded} recorded (${r.quoted} with a real quote${mode === '0dte' ? `, ${r.greeks || 0} with TWS greeks` : ''})${r.duplicates ? `, ${r.duplicates} already there` : ''}${run.error ? ' · ' + run.error : ''} · account ${ctx.account || '(none)'}`);
   } catch (e) {
     run.error = e.message;
     log(`scan ${mode} ${slot} FAILED: ${e.message}`);

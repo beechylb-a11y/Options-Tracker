@@ -14,6 +14,7 @@ import { defaultHalfSpread } from './managed.js';
 import { scanConfidence } from './scanConfidence.js';
 import { edgeTooLow } from './edgeGate.js';
 import { gammaCheckOf } from './gammaCheck.js';
+import { gammaMoveCost, MOVE_COST_BANDS, LONG_GAMMA_STRATS } from './calc0dte.js';
 
 export const SCAN_SOURCE = { auto: 'scan-auto', app: 'scan-app' };
 
@@ -129,6 +130,22 @@ function safeGammaCheck(o) {
 }
 
 /**
+ * TWS greeks for a scan's legs (Dec 2026): /api/option-greeks' answer → the net and
+ * per-leg rows gammaCheckOf reads. null unless TWS gave a net gamma and theta.
+ */
+export function twsGreeksOf(d) {
+  if (!d || d.error || !d.net) return null;
+  const g = Number(d.net.gamma), th = Number(d.net.theta);
+  if (!Number.isFinite(g) || !Number.isFinite(th) || g === 0 || th === 0) return null;
+  const legRows = (Array.isArray(d.legs) ? d.legs : []).filter(l => l && l.greeks && Number.isFinite(Number(l.greeks.delta)))
+    .map(l => ({ strike: Number(l.strike), right: String(l.right || '').toUpperCase(), qty: l.qty ?? null,
+      iv: l.greeks.iv ?? null, gamma: l.greeks.gamma ?? null, theta: l.greeks.theta ?? null,
+      optPrice: l.greeks.optPrice ?? null, tickType: l.greeks.tickType ?? null }));
+  return { net: { delta: Number(d.net.delta), gamma: g, theta: th, vega: Number(d.net.vega) }, legRows,
+    source: d.greekSource || null, dataType: d.dataType || null, asOf: d.asOf || null };
+}
+
+/**
  * One scan result → a shadow verdict payload (the same shape EnginePanel posts).
  * @param o.mode      '0dte' | '45dte'
  * @param o.item      a computeScan row: { underlying, result, data }
@@ -139,10 +156,11 @@ function safeGammaCheck(o) {
  * @param o.source    SCAN_SOURCE.auto | .app
  * @param o.scanAt    Date / ISO of the scan
  * @param o.rank, o.of   place in the scan's ranking
+ * @param o.greeks    twsGreeksOf() for these legs, or null (0DTE only)
  * @returns payload, or null when the result has no legs or no price
  */
 export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote, source, scanAt = new Date(), rank = null, of = null,
-  account = '', engineCommit = null, rulesHash = null, snap = null, dte = null } = {}) {
+  account = '', engineCommit = null, rulesHash = null, snap = null, dte = null, greeks = null } = {}) {
   const result = item && item.result;
   if (!result || !Array.isArray(result.legs) || !result.legs.length) return null;
   const is0 = mode === '0dte';
@@ -195,6 +213,28 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
     confidence = scanConfidence({ mode, item, legs, net: entryNet, strategy, dte: days, quoted: !!q });
   } catch (e) { confidence = null; }
   inputs.confidence = confidence;
+  // TWS greeks (Dec 2026): when autotrack fetched them for these legs, the gamma check
+  // runs on TWS's own numbers — the ones the live gate reads — and keeps the modelled
+  // reading beside it, so the two can be compared. The row then carries the same
+  // move_cost (full day) and inputs.gamma / theta as a ticket with fetched greeks, and
+  // gammaCheck.wouldBlock says whether the live gate would have stopped it (the scan
+  // itself runs without greeks, so its verdict never applies the block).
+  let moveCost = null;
+  if (is0 && greeks && greeks.net) {
+    const tws = safeGammaCheck({ gamma: greeks.net.gamma, theta: greeks.net.theta, atr: num(data.atr), hoursLeft: num(session.hoursToBell),
+      sdLeft: num(result.emRemaining), spot: price, hoursToBell: num(session.hoursToBell), legRows: greeks.legRows });
+    if (tws) {
+      tws.source = greeks.source; tws.dataType = greeks.dataType;
+      tws.wouldBlock = !!(tws.short && tws.moveCost > MOVE_COST_BANDS.block && !LONG_GAMMA_STRATS.includes(strategy));
+      inputs.gammaModel = inputs.gammaCheck;
+      inputs.gammaCheck = tws;
+      inputs.gamma = greeks.net.gamma; inputs.theta = greeks.net.theta;
+      if (Number.isFinite(greeks.net.delta)) inputs.delta = greeks.net.delta;
+      if (Number.isFinite(greeks.net.vega)) inputs.vega = greeks.net.vega;
+      const mc = gammaMoveCost(greeks.net.gamma, greeks.net.theta, num(data.atr));
+      if (mc && Number.isFinite(mc.costDay)) moveCost = +mc.costDay.toFixed(3);
+    }
+  }
   const v = {
     account: account || '', engine: is0 ? '0DTE' : '45DTE', sessionDate: session.dateISO,
     underlying: item.underlying, strategy, legs, expiry, spot: price,
@@ -204,7 +244,7 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
     entrySource: q ? 'quote' : 'model',
     win: null, risk: null, pop: null, entryHalfSpread: halfSpread,
     pMaxLoss: result.pMaxLoss != null && Number.isFinite(result.pMaxLoss) ? +Number(result.pMaxLoss).toFixed(4) : null,
-    moveCost: null, inputs, decisionTs: null,
+    moveCost, inputs, decisionTs: null,
     engineCommit, rulesHash,
   };
   // One row per scan: the slot is in the key, so the 10:00 and the 10:30 look at the
