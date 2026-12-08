@@ -19,7 +19,10 @@ export function scanCalcInputs(mode, underlying, rowData) {
       esClose: f('esClose'), priorDayClose: f('priorDayClose'), esOvernightHigh: f('esOvernightHigh'),
       esOvernightLow: f('esOvernightLow'), esEM: f('esEM'),
       gamStrike: 0, bankroll: 3000, startBR: 3000, risk: 0, maxLoss: 300, win: 0, maxOpen: 450,
-      pop: 0, theta: 0, delta: 0, gamma: 0, hours: 6.5, underlying, overrideStrategy: null,
+      // The hours left when the scan ran (computeScan's session); 6.5 = a whole session.
+      pop: 0, theta: 0, delta: 0, gamma: 0, hours: f('hours') > 0 ? f('hours') : 6.5,
+      ...(f('hoursToBell') > 0 ? { hoursToBell: f('hoursToBell') } : {}),
+      underlying, overrideStrategy: null,
     };
   }
   return {

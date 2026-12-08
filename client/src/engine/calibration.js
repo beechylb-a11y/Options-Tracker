@@ -88,6 +88,12 @@ export const DIMENSIONS = {
     keys: r => [band(Number(r.edge_score), [40, 55, 70, 85], ['< 40', '40–55', '55–70', '70–85', '85+'])].filter(Boolean) },
   moveCost: { label: 'Gamma move cost', order: ['< 0.8', '0.8–1.25', '1.25–2', '2+'],
     keys: r => [band(Number(r.move_cost), [0.8, 1.25, 2], ['< 0.8', '0.8–1.25', '1.25–2', '2+'])].filter(Boolean) },
+  // Gamma check (Dec 2026): realised ÷ implied move over the hours left, from
+  // inputs.gammaCheck.rvIv (its square). Needs no greeks, so tickets and scans (modelled)
+  // both carry it.
+  rvIv: { label: 'Realised ÷ implied move', order: ['< 0.8×', '0.8–1×', '1–1.25×', '1.25×+'],
+    keys: r => { const g = r.inputs && r.inputs.gammaCheck; const v = g ? Math.sqrt(Number(g.rvIv)) : NaN;
+      return [band(v, [0.8, 1, 1.25], ['< 0.8×', '0.8–1×', '1–1.25×', '1.25×+'])].filter(Boolean); } },
   ev: { label: 'EV sign', keys: r => (r.ev == null || r.ev === '') ? [] : [Number(r.ev) > 0 ? 'EV > 0' : 'EV ≤ 0'] },
   strategy: { label: 'Strategy', keys: r => r.strategy ? [String(r.strategy)] : [] },
   underlying: { label: 'Underlying', keys: r => r.underlying ? [String(r.underlying)] : [] },

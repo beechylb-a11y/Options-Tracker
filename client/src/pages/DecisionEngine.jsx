@@ -476,7 +476,8 @@ export default function DecisionEngine({ authenticated, account, accounts }) {
         firstStartedAt: opts.master && prev && prev.running ? (prev.firstStartedAt || prev.startedAt) : Date.now() });
       const { mergedData, meta, pulledAt } = await fetchScanData({ mode: m, underlyings: list, manualData: typed || {}, bridgeUrl, cache,
         signal, onProgress: ev => scanStore.update(p => applyEvent(p, ev)) });
-      const results = computeScan(m, list, mergedData);
+      // Scored on the hours left at the pull (Dec 2026), as a ticket is.
+      const results = computeScan(m, list, mergedData, { session: tradingSession(pulledAt ? new Date(pulledAt) : new Date()) });
       setScans(prev2 => ({ ...prev2, [g]: { results, meta, scannedAt: pulledAt, manualData: mergedData, list } }));
       recordScan(m, results, bridgeUrl);
       out = { results, names: list.length };
@@ -519,8 +520,11 @@ export default function DecisionEngine({ authenticated, account, accounts }) {
   function recalcGroup(g, manualData) {
     const [m] = g.split('|');
     const list = scanLists[g] || [];
-    setScans(prev => ({ ...prev, [g]: { ...(prev[g] || {}), manualData, list, results: computeScan(m, list, manualData),
-      scannedAt: (prev[g] && prev[g].scannedAt) || new Date().toISOString(), meta: (prev[g] && prev[g].meta) || {} } }));
+    setScans(prev => {
+      const at = (prev[g] && prev[g].scannedAt) || new Date().toISOString();
+      return { ...prev, [g]: { ...(prev[g] || {}), manualData, list, results: computeScan(m, list, manualData, { session: tradingSession(new Date(at)) }),
+        scannedAt: at, meta: (prev[g] && prev[g].meta) || {} } };
+    });
   }
 
   const [decisions, setDecisions] = useState([]);

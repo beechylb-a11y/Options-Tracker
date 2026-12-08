@@ -5,6 +5,7 @@
 // the same computeScan the scan used. A scan older than KEEP_MS is dropped: the page
 // already asks for a re-run after 15 min, and yesterday's numbers are not a scan.
 import { computeScan } from './multiScan';
+import { tradingSession } from '../engine/session';
 
 export const SCANS_KEY = 'ot-engine-scans-v1';
 export const KEEP_MS = 16 * 60 * 60 * 1000;
@@ -32,7 +33,7 @@ export function loadScans({ now = Date.now(), storage = globalThis.localStorage 
     const mode = g.split('|')[0];
     try {
       const list = Array.isArray(s.list) ? s.list : Object.keys(s.manualData || {});
-      out[g] = { ...slim({ ...s, list }), results: s.empty ? [] : computeScan(mode, list, s.manualData || {}), restored: true };
+      out[g] = { ...slim({ ...s, list }), results: s.empty ? [] : computeScan(mode, list, s.manualData || {}, { session: s.scannedAt ? tradingSession(new Date(s.scannedAt)) : null }), restored: true };
     } catch (e) { /* a scan that no longer computes is dropped, not shown broken */ }
   });
   return out;

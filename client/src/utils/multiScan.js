@@ -254,8 +254,14 @@ export async function fetchScanData({ mode, underlyings, manualData = {}, bridge
   return { mergedData, meta, pulledAt };
 }
 
-/** Run the engine for each underlying over `data`; best setup first. */
-export function computeScan(mode, underlyings, data) {
+/**
+ * Run the engine for each underlying over `data`; best setup first.
+ * `session` (tradingSession() at the scan's time): 0DTE scans run on the hours that
+ * are actually left — to the 15:00 working close and to the bell — like a ticket does.
+ * Without it they run as if the whole session were left (6.5 h), as before. (Dec 2026,
+ * gamma gate review item 2: a 13:00 scan was scored on a full day's move.)
+ */
+export function computeScan(mode, underlyings, data, { session = null } = {}) {
   const is0 = mode === '0dte';
   const out = (underlyings || []).filter(Boolean).map(underlying => {
     const m0 = (data || {})[underlying] || {};
@@ -276,6 +282,10 @@ export function computeScan(mode, underlyings, data) {
       esClose: f('esClose'), priorDayClose: f('priorDayClose'), esOvernightHigh: f('esOvernightHigh'),
       esOvernightLow: f('esOvernightLow'), esEM: f('esEM'),
     };
+    if (is0 && session && session.hoursLeft > 0) {
+      inp.hours = session.hoursLeft;
+      if (session.hoursToBell > 0) inp.hoursToBell = session.hoursToBell;
+    }
     if (!inp.price) {
       let vp = f('vwap5');
       if (underlying === 'SPX' && vp > 0 && vp < 3000) vp *= 10;

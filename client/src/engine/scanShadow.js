@@ -13,6 +13,7 @@ import { shadowLegs, shadowSig, fairNet0, fairNet45 } from './shadow.js';
 import { defaultHalfSpread } from './managed.js';
 import { scanConfidence } from './scanConfidence.js';
 import { edgeTooLow } from './edgeGate.js';
+import { gammaCheckOf } from './gammaCheck.js';
 
 export const SCAN_SOURCE = { auto: 'scan-auto', app: 'scan-app' };
 
@@ -123,6 +124,10 @@ export function comboFromQuotes(legs, quotes) {
   return { ok: true, open: r2(open), close: r2(close), mid: r2(-mark), mark: r2(mark), spread: r2(spread), halfSpread: r2(spread / 2), legs: legQ, missing };
 }
 
+function safeGammaCheck(o) {
+  try { return gammaCheckOf(o); } catch (e) { return null; }
+}
+
 /**
  * One scan result → a shadow verdict payload (the same shape EnginePanel posts).
  * @param o.mode      '0dte' | '45dte'
@@ -168,11 +173,19 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
   const inputs = is0
     ? { em: num(data.em), sdLeft: num(result.emRemaining), emSource: data.emSource || null, vix: num(data.vix), vix1d: num(data.vix1d),
         atr: num(data.atr),
-        // What the scan computed the verdict with (computeScan passes 6.5 at any hour).
-        hours: 6.5, hoursToBell: num(session.hoursToBell), sessionBasis: 'scan',
+        // What the scan computed the verdict with: the hours left when computeScan was
+        // given the session (Dec 2026), else 6.5 (a whole session, as scans ran before).
+        hours: num(data.hours) || 6.5, hoursToBell: num(session.hoursToBell), sessionBasis: 'scan',
         regime: result.regime || null, dir: result.dirLabel || null,
         ivxEM: result.ivxEM > 0 ? +result.ivxEM.toFixed(2) : null, em365V1D: result.em365V1D > 0 ? +result.em365V1D.toFixed(2) : null,
-        exitTarget: result.exitTarget ? (result.exitTarget.hold ? 'hold' : result.exitTarget.target) : null, scan }
+        exitTarget: result.exitTarget ? (result.exitTarget.hold ? 'hold' : result.exitTarget.target) : null,
+        // Gamma check (Dec 2026): scans fetch no greeks, so the gamma gate never ran on
+        // them and the learning loop saw only tickets. Flat-vol modelled greeks from the
+        // implied move left give every scan verdict a gamma reading. Labelled 'model'
+        // and kept out of move_cost, which carries TWS greeks only.
+        gammaCheck: safeGammaCheck({ legs, atr: num(data.atr), hoursLeft: num(session.hoursToBell), sdLeft: num(result.emRemaining),
+          spot: price, hoursToBell: num(session.hoursToBell) }),
+        scan }
     : { iv, ivr: num(data.ivr), hv: num(data.hv), vix: num(data.vix), dte: days, outlook: data.outlook || (data._trend && data._trend.outlook) || null,
         regime: result.regime || null, sessionBasis: 'scan', scan };
   // Confidence (Dec 2026): the engine re-run sized at this entry, so every verdict —
