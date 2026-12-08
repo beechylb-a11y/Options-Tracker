@@ -16,6 +16,7 @@ import { STRATEGY_CASH_TYPE } from './data.js';
 import { learnSuggestions } from './learn.js';
 import { EDGE_SETUP_WEIGHT, EDGE_SIZING, blendEdge } from './edgeScore.js';
 import { EDGE_PASS_BELOW } from './edgeGate.js';
+import { sessionMeanTest, wildClusterTest, sessionsNeeded, iccOf, walkForward, bootShare } from './gateStats.js';
 
 /** A verdict's setup score (before pricing), or NaN when only a priced composite is on the row. */
 export function setupScoreOf(row) {
@@ -149,6 +150,68 @@ export function weightingTest(outs, { n = WEIGHT_N, sessions = WEIGHT_SESSIONS, 
 }
 
 
+// ── Does the gamma block help? (Dec 2026, gamma gate review item 3) ──
+export const GATE_MIN_TRAIN = 8;        // walk-forward: sessions before the first scored one
+export const GATE_FOLDS = 10;           // scored sessions needed for any reading
+export const GATE_BOOT_SHARE = 0.95;    // a change must win in 95% of session resamples
+export const GATE_EFFECT_SESSIONS = 20; // sessions before the block's effect can be acted on
+export const GATE_TARGET_R = 0.25;      // the effect "sessions needed" is sized for
+const GAMMA_BLK = /Gamma risk too high/i;
+const familyOf = s => (/butterfly|condor|fly/i.test(String(s || '')) ? 'fly' : 'vertical');
+const blockerList = r => String(r.blockers || '').split(';').map(x => x.trim()).filter(Boolean);
+
+/**
+ * Trades the gamma block alone stopped against trades nothing stopped, 0DTE short
+ * gamma, by outcome (held to expiry, managed). R = a + b·blocked + c·vertical, errors
+ * clustered by session; p and range from a wild cluster bootstrap. Returns one entry
+ * per outcome: ready (with a suggestion) or waiting (with the sessions it needs).
+ */
+export function gammaEffect(rows) {
+  const out = [];
+  for (const mode of ['held', 'managed']) {
+    const set = [];
+    for (const r of rows || []) {
+      if (r.engine !== '0DTE' || !(Number((r.inputs || {}).gamma) < 0)) continue;
+      const bl = blockerList(r);
+      const blocked = bl.length === 1 && GAMMA_BLK.test(bl[0]);
+      if (!blocked && bl.length) continue;
+      const o = outcomeOf(r, mode);
+      if (!o || !Number.isFinite(o.R)) continue;
+      set.push({ session: String(r.session_date), R: o.R, blocked: blocked ? 1 : 0, vertical: familyOf(r.strategy) === 'vertical' ? 1 : 0 });
+    }
+    const id = mode === 'held' ? 'gamma-hold' : 'gamma-managed';
+    const what = `Gamma block, ${mode === 'held' ? 'held to expiry' : 'managed exits'}`;
+    const G = new Set(set.map(x => x.session)).size;
+    const nB = set.filter(x => x.blocked).length;
+    const sd = set.length > 1 ? Math.sqrt(set.reduce((a, x, _, l) => a + (x.R - l.reduce((s, y) => s + y.R, 0) / l.length) ** 2, 0) / (set.length - 1)) : 0;
+    const need = sessionsNeeded({ delta: GATE_TARGET_R, sd: sd || 0.7, icc: iccOf(set), m: G ? set.length / G : 6, p: set.length ? Math.min(0.9, Math.max(0.1, nB / set.length)) : 0.5 });
+    if (G < GATE_EFFECT_SESSIONS || nB < 10 || set.length - nB < 10) { out.push({ id, what, ready: false, G, need }); continue; }
+    const hasBoth = set.some(x => x.vertical) && set.some(x => !x.vertical);
+    const X = set.map(x => hasBoth ? [1, x.blocked, x.vertical] : [1, x.blocked]);
+    const w = wildClusterTest(X, set.map(x => x.R), set.map(x => x.session), 1);
+    if (!w) { out.push({ id, what, ready: false, G, need }); continue; }
+    const bm = sessionMeanTest(set.filter(x => x.blocked));
+    const evidence = `${nB} trades the gamma block alone stopped against ${set.length - nB} that nothing stopped, ${G} sessions, `
+      + `${mode === 'held' ? 'held to expiry' : 'at the managed exit'}${hasBoth ? ', compared within flies and within verticals' : ''}: `
+      + `blocked minus clean ${fmtR(w.b)} a trade (95% ${fmtR(w.lo)} to ${fmtR(w.hi)}, wild cluster bootstrap p ${w.p.toFixed(2)}). `
+      + `The blocked trades averaged ${fmtR(bm.perTrade)}${bm.lo != null ? ` (session means ${fmtR(bm.lo)} to ${fmtR(bm.hi)})` : ''}. `
+      + `About ${need} sessions to see a ${GATE_TARGET_R}R difference on this spread.`;
+    const sig = w.p < 0.05;
+    if (mode === 'held') {
+      if (sig && w.b > 0 && bm.lo != null && bm.lo > 0) out.push({ id, ready: true, tone: 'change', evidence,
+        title: 'Let hold-to-expiry trades through the gamma block (keep it on managed exits)' });
+      else out.push({ id, ready: true, tone: 'keep', evidence,
+        title: sig && w.b < 0 ? 'Keep the gamma block on hold-to-expiry trades' : 'Gamma block on held trades: no clear effect yet' });
+    } else {
+      if (sig && w.b > 0 && bm.lo != null && bm.lo > 0) out.push({ id, ready: true, tone: 'change', evidence,
+        title: 'The gamma block is stopping managed trades that make money' });
+      else out.push({ id, ready: true, tone: 'keep', evidence,
+        title: sig && w.b < 0 ? 'Keep the gamma block on managed exits' : 'Gamma block on managed exits: no clear effect yet' });
+    }
+  }
+  return out;
+}
+
 export function suggestions(rows, { outcome = 'managed' } = {}) {
   const out = [], waiting = [];
   const settled = (rows || []).map(r => outcomeOf(r, outcome)).filter(o => o && Number.isFinite(o.R));
@@ -162,45 +225,49 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
       evidence: `The ${g.n} trades it stopped averaged ${fmtR(g.R.m)} (95% ${fmtR(g.R.lo)} to ${fmtR(g.R.hi)}). It is doing its job.` });
   }
 
-  // 2. Gamma move-cost block level (0DTE short gamma).
+  // 2. The gamma block (0DTE short gamma), tested by session (Dec 2026, gamma gate
+  // review item 3 — claude/gamma-gate-review-dec2026.md). The earlier test picked the
+  // level with the most total R on the first two-thirds and checked it on the last
+  // third: about 6 sessions, an error of 0.2–0.5R, and "most total R" chases the few
+  // biggest losers. Now:
+  //   • gamma-hold / gamma-managed: does the block help? Trades it alone stopped vs
+  //     trades nothing stopped, same structure family, session-clustered, wild cluster
+  //     bootstrap; held to expiry and managed apart (gamma is a path risk: a held fly
+  //     depends only on where the close lands). Shows the sessions it would take.
+  //   • gamma (level) and gamma-ruler: walk-forward — each session scored with the
+  //     level picked on the sessions before it — and a change only when it beats
+  //     today's in 95% of session resamples.
   const shortG = settled.filter(o => o.row.engine === '0DTE' && Number.isFinite(Number(o.row.move_cost)) && Number((o.row.inputs || {}).gamma) < 0);
+  const ge = gammaEffect(rows);
+  for (const e of ge) {
+    if (!e.ready) { waiting.push({ what: e.what, n: e.G, need: e.need, unit: 'sessions' }); continue; }
+    out.push({ id: e.id, tone: e.tone, title: e.title, evidence: e.evidence });
+  }
+  const sess = o => String(o.row.session_date);
+  const LEVELS = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 99];
   if (shortG.length >= SUGGEST_N) {
-    const t = thresholdTest(shortG, { candidates: [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 99], current: MOVE_COST_BANDS.block,
-      allow: (r, th) => Number(r.move_cost) <= th });
-    if (t && t.best !== t.current && t.test.best.R > t.test.current.R) {
-      out.push({ id: 'gamma', tone: 'change',
-        title: t.best >= 99 ? 'Drop the gamma move-cost block' : `Move the gamma block from ${t.current} to ${t.best}`,
-        evidence: `Chosen on the earlier ${Math.floor(shortG.length * 2 / 3)} short-gamma verdicts, then checked on the latest ${shortG.length - Math.floor(shortG.length * 2 / 3)}: `
-          + `${fmtR(t.test.best.R)} total (${t.test.best.n} trades) against ${fmtR(t.test.current.R)} (${t.test.current.n}) at the current ${t.current}.` });
-    } else if (t) out.push({ id: 'gamma', tone: 'keep', title: `Keep the gamma block at ${t.current}`,
-      evidence: `No other level beat it on the latest third of ${shortG.length} short-gamma verdicts.` });
+    const wf = walkForward(shortG.map(o => ({ session: sess(o), R: o.R, x: Number(o.row.move_cost) })),
+      { candidates: LEVELS, current: MOVE_COST_BANDS.block, allow: (x, th) => x <= th });
+    if (!wf || wf.folds < GATE_FOLDS) waiting.push({ what: 'Gamma move-cost block level', n: wf ? wf.folds : 0, need: GATE_FOLDS, unit: 'sessions' });
+    else {
+      const line = `Walk-forward over ${wf.folds} sessions, each scored with the level picked on the sessions before it (${wf.tried} levels tried): `
+        + `${fmtR(wf.R)} (${wf.n} trades) against ${fmtR(wf.Rcur)} (${wf.ncur}) at ${MOVE_COST_BANDS.block}; ahead in ${Math.round(wf.beatShare * 100)}% of session resamples.`;
+      if (wf.picked !== MOVE_COST_BANDS.block && wf.R > wf.Rcur && wf.beatShare >= GATE_BOOT_SHARE) out.push({ id: 'gamma', tone: 'change',
+        title: wf.picked >= 99 ? 'Drop the gamma move-cost block' : `Move the gamma block from ${MOVE_COST_BANDS.block} to ${wf.picked}`, evidence: line });
+      else out.push({ id: 'gamma', tone: 'keep', title: `Keep the gamma block at ${MOVE_COST_BANDS.block}`, evidence: line });
+    }
   } else waiting.push({ what: 'Gamma move-cost block level', n: shortG.length });
 
   // 2b. WHICH RULER the gamma block should measure against (Oct 2026).
-  //
-  // The block above tests the LEVEL. This tests the measure itself, because the two
-  // SPX and IWM tickets of 12 Oct suggested the level may not be the problem.
-  //
-  // move cost is ½|Γ|σ²/|Θ| and σ is ATR ÷ 1.6 — a typical FULL day's range, drawn
-  // from a 14-session average that includes overnight gaps. A 0DTE opened at 11:35
-  // and closed at 15:45 is never exposed to that. On those two tickets ATR ran 2.7×
-  // and 2.1× the market's own price for the remaining session, and both blocked at
-  // 5.79 and 7.14 against a limit of 2.0; on the straddle's ruler they read 0.81 and
-  // 1.66, which is "low" and a warn.
-  //
-  // Which ruler actually separates winners from losers is an empirical question and
-  // is left to the data. Three measures are fitted and tested the same way, from
-  // fields already stored, so nothing new has to be captured:
   //
   //   atr       as recorded — a full day's realised range
   //   horizon   the same, scaled to the hours the position was exposed for. Cost
   //             goes as σ², and σ as √t, so the scale factor is linear in time.
   //   implied   ½|Γ|·sdLeft²/|Θ| — the market's own remaining-session move
   //
-  // A caveat the winner has to be read against: the measure is meant to compare
-  // REALISED against IMPLIED, so `implied` puts implied on both sides and is biased
-  // toward reading ~1 whatever the market does. If it wins it may be winning by
-  // being uninformative, and `horizon` is the safer change of the two.
+  // A caveat the winner has to be read against: `implied` puts implied on both sides
+  // and is biased toward reading ~1 whatever the market does; it is also the greek
+  // consistency (gammaCheck.js), which mostly reads TWS's theta convention.
   const FULL_SESSION_TO_BELL = 6.5;
   const rulerOf = {
     atr: r => Number(r.move_cost),
@@ -216,29 +283,39 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
       return (g > 0 && th > 0 && sd > 0) ? 0.5 * g * sd * sd / th : null;
     },
   };
-  const LEVELS = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 99];
   const rulerRuns = [];
+  let rulerFolds = 0;
   for (const [name, f] of Object.entries(rulerOf)) {
-    const rows = shortG.filter(o => Number.isFinite(f(o.row)));
-    if (rows.length < SUGGEST_N) continue;
-    const t = thresholdTest(rows, { candidates: LEVELS, current: MOVE_COST_BANDS.block,
-      allow: (r, th) => f(r) <= th });
-    if (t) rulerRuns.push({ name, n: rows.length, t });
+    const list = shortG.filter(o => Number.isFinite(f(o.row)));
+    if (list.length < SUGGEST_N) continue;
+    const wf = walkForward(list.map(o => ({ session: sess(o), R: o.R, x: f(o.row) })),
+      { candidates: LEVELS, current: MOVE_COST_BANDS.block, allow: (x, th) => x <= th });
+    if (wf && wf.folds >= GATE_FOLDS) rulerRuns.push({ name, n: list.length, wf });
+    else rulerFolds = Math.max(rulerFolds, wf ? wf.folds : 0);
   }
   if (rulerRuns.length >= 2) {
-    const best = rulerRuns.reduce((a, b) => (b.t.test.best.R > a.t.test.best.R ? b : a));
+    const best = rulerRuns.reduce((a, b) => (b.wf.R > a.wf.R ? b : a));
     const atrRun = rulerRuns.find(x => x.name === 'atr');
-    const line = x => `${x.name} at ${x.t.best}: ${fmtR(x.t.test.best.R)} over ${x.t.test.best.n}`;
-    if (best.name !== 'atr' && atrRun && best.t.test.best.R > atrRun.t.test.best.R + 1e-9) {
+    const line = x => `${x.name} at ${x.wf.picked}: ${fmtR(x.wf.R)} over ${x.wf.n}`;
+    // Paired by session: the same days scored on each ruler's walk-forward pick.
+    const pairedShare = (a, b) => {
+      const m = new Map(b.wf.perSession.map(f => [f.session, f.R]));
+      return bootShare(a.wf.perSession.filter(f => m.has(f.session)).map(f => f.R - m.get(f.session)));
+    };
+    const share = best.name !== 'atr' && atrRun ? pairedShare(best, atrRun) : 0;
+    const head = `Walk-forward over the sessions after the first ${GATE_MIN_TRAIN}: ${rulerRuns.map(line).join('; ')}.`;
+    if (best.name !== 'atr' && atrRun && best.wf.R > atrRun.wf.R + 1e-9 && share >= GATE_BOOT_SHARE) {
       out.push({ id: 'gamma-ruler', tone: 'change',
         title: `Measure gamma cost against the ${best.name === 'horizon' ? 'hours the trade is actually exposed' : "market's remaining-session move"}, not a full day's ATR`,
-        evidence: `On the latest third, ${rulerRuns.map(line).join('; ')}. `
+        evidence: `${head} Ahead of atr in ${Math.round(share * 100)}% of session resamples. `
           + (best.name === 'implied'
             ? 'Read with care: this ruler puts implied on both sides of the ratio, so it may be winning by saying less.'
             : 'Same measure, scaled to the window the position is open for.') });
     } else out.push({ id: 'gamma-ruler', tone: 'keep', title: "Keep measuring gamma cost against ATR",
-      evidence: `No other ruler beat it out of sample — ${rulerRuns.map(line).join('; ')}.` });
-  } else waiting.push({ what: 'Which ruler the gamma block uses', n: shortG.length });
+      evidence: `No other ruler beat it out of sample in 95% of session resamples. ${head}` });
+  } else waiting.push(shortG.length >= SUGGEST_N
+    ? { what: 'Which ruler the gamma block uses', n: rulerFolds, need: GATE_FOLDS, unit: 'sessions' }
+    : { what: 'Which ruler the gamma block uses', n: shortG.length });
 
   // 3. Minimum setup score (before pricing). Dec 2026: edge_score is a scan's setup
   // score but a priced ticket's composite (40% setup + 60% sizing), two scales — the

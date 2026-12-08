@@ -457,7 +457,7 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
       </>)}
       {sg.waiting.length > 0 && (
         <div className="text-xs text-text-faint mt-2">
-          Waiting for settled verdicts: {sg.waiting.map(w => `${w.what} ${w.n}/${w.need || SUGGEST_N}`).join(' · ')}
+          Waiting for settled verdicts: {sg.waiting.map(w => `${w.what} ${w.n}/${w.need || SUGGEST_N}${w.unit ? ' ' + w.unit : ''}`).join(' · ')}
         </div>
       )}
     </div>
