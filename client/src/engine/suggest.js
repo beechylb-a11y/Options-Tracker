@@ -173,7 +173,11 @@ export function gammaEffect(rows) {
     for (const r of rows || []) {
       if (r.engine !== '0DTE' || !(Number((r.inputs || {}).gamma) < 0)) continue;
       const bl = blockerList(r);
-      const blocked = bl.length === 1 && GAMMA_BLK.test(bl[0]);
+      // A scan verdict with TWS greeks (autotrack, Dec 2026) never ran the gate (scans
+      // run without greeks); gammaCheck.wouldBlock says whether it would have stopped it.
+      const gc = (r.inputs || {}).gammaCheck;
+      const wouldBlock = !bl.length && !!(gc && gc.basis === 'tws' && gc.wouldBlock);
+      const blocked = (bl.length === 1 && GAMMA_BLK.test(bl[0])) || wouldBlock;
       if (!blocked && bl.length) continue;
       const o = outcomeOf(r, mode);
       if (!o || !Number.isFinite(o.R)) continue;
