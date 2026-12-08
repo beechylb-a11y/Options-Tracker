@@ -11,11 +11,15 @@
 
 import { holdingValue, yearsToExpiry, ivFor, etWall, plannedExit } from './portfolio.js';
 import { valueAtExpiry } from './shadow.js';
+import { exit0 } from './rules0.js';
 
-const EXIT_MIN = 15 * 60;
-const daysUntilExit0 = (now) => {
+// The 0DTE exit (rules0.js, 8 Dec 2026): into shares 15:45; cash settled is held to the
+// bell, so its exit curve is the expiry curve and none is drawn.
+const daysUntilExit0 = (now, underlying) => {
+  const ex0 = exit0(underlying);
+  if (ex0.hold) return null;
   const w = etWall(now);
-  return w.min < EXIT_MIN ? (EXIT_MIN - w.min) / 1440 : null;
+  return w.min < ex0.exitMin ? (ex0.exitMin - w.min) / 1440 : null;
 };
 
 /**
@@ -53,8 +57,8 @@ export function payoffSeries(p, legs, spot, { now = new Date(), points = 181, ba
   const nowAt = S => (holdingValue(pp, legs, S, { now }) + ncd) * lots;
   let exitDays = null, exitLabel = null;
   if (p.engine === '0DTE') {
-    const d = daysUntilExit0(now);
-    if (d != null && d > 0) { exitDays = d; exitLabel = 'At 15:00'; }
+    const d = daysUntilExit0(now, p.underlying);
+    if (d != null && d > 0) { exitDays = d; exitLabel = `At ${exit0(p.underlying).exitEt}`; }
   } else {
     const closeYmd = plannedExit(p);
     if (closeYmd) {

@@ -39,12 +39,12 @@ describe('realMarks — 0DTE', () => {
     expect(tr.done).toBe(false);                                    // 0DTE keeps marking to the bell
   });
 
-  it('time exit at 15:00, then the 15:59 mark is the hold and closes the track', () => {
-    const r = row0();
+  it('into shares: time exit at 15:45, then the 15:59 mark is the hold and closes the track', () => {
+    const r = row0({ underlying: 'SPY' });
     let tr = initTrack(r, null, at('10:31'));
-    tr = stepTrack(tr, r, combo(2.3), at('14:59'));
+    tr = stepTrack(tr, r, combo(2.3), at('15:44'));
     expect(tr.exits.natural).toBeUndefined();
-    tr = stepTrack(tr, r, combo(2.3), at('15:00'));
+    tr = stepTrack(tr, r, combo(2.3), at('15:45'));
     expect(tr.exits.natural.reason).toBe('time');
     tr = stepTrack(tr, r, combo(0.05, 0.1), at('15:59'));
     expect(tr.done).toBe(true);
@@ -54,8 +54,9 @@ describe('realMarks — 0DTE', () => {
     expect(trackState({ track: tr })).toBe('done');
   });
 
-  it('the iron fly rule closes at 13:30', () => {
-    expect(timeExitOf({ engine: '0DTE', strategy: 'Iron butterfly', expiry: '20261130' }).min).toBe(13 * 60 + 30);
+  it('time exits follow rules0.js: cash settled to the 16:00 settlement, into shares 15:45', () => {
+    expect(timeExitOf({ engine: '0DTE', strategy: 'Iron butterfly', underlying: 'SPX', expiry: '20261130' }).min).toBe(16 * 60);
+    expect(timeExitOf({ engine: '0DTE', strategy: 'Iron butterfly', underlying: 'QQQ', expiry: '20261130' }).min).toBe(15 * 60 + 45);
     expect(timeExitOf({ engine: '45DTE', strategy: 'Credit spread', expiry: '20270115' }).ymd).toBe('20261225');
   });
 

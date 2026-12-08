@@ -41,30 +41,29 @@ describe('centred fly → iron fly', () => {
   });
 });
 
-describe('iron fly time exit', () => {
-  it('the rule carries 13:30 ET and the plan text says so', () => {
-    expect(exitRuleFor('0DTE', 'Iron butterfly')).toMatchObject({ target: 25, closeEt: '13:30' });
-    expect(exitRuleFor('0DTE', 'Standard butterfly').closeEt).toBeUndefined();
+describe('iron fly exit (13:30 time exit dropped 8 Dec 2026 — rules0.js)', () => {
+  it('the rule has no time exit; a plan given a close time still says so', () => {
+    expect(exitRuleFor('0DTE', 'Iron butterfly')).toMatchObject({ target: 25 });
+    expect(exitRuleFor('0DTE', 'Iron butterfly').closeEt).toBeUndefined();
     const pos = { isCredit: true, entryPrice: 22.5, qty: 1, qtyOpen: 1, basis: 'entry' };
-    expect(planText(pos, [{ qty: 1, pct: 25 }], '', { closeEt: '13:30' })).toMatch(/Close by: 13:30 ET, whatever the P&L/);
+    expect(planText(pos, [{ qty: 1, pct: 25 }], '', { closeEt: '15:45' })).toMatch(/Close by: 15:45 ET, whatever the P&L/);
   });
   const legs = [{ strike: 7380, right: 'P', qty: 1 }, { strike: 7410, right: 'P', qty: -1 }, { strike: 7410, right: 'C', qty: -1 }, { strike: 7440, right: 'C', qty: 1 }];
   const at = hm => new Date(`2026-11-18T${hm}:00-05:00`);
   const p = (hm, mark) => ({ legs, qtyOpen: 1, entry: { ncd: 22.5, maxProfit: 2250 }, now: { mark, spot: 7412, at: at(hm) }, underlying: 'SPX', strategy: 'Iron butterfly' });
-  it('before 13:30 it counts down to the time exit', () => {
+  it('an SPX iron fly counts down to the 16:00 settlement', () => {
     const r = review0(p('12:00', -20));
-    expect(r.metrics.exitEt).toBe('13:30');
-    expect(r.metrics.minutesToExit).toBe(90);
-    expect(r.steps.join(' ')).toMatch(/to the 13:30 exit/);
+    expect(r.metrics.exitEt).toBe('16:00');
+    expect(r.metrics.minutesToExit).toBe(240);
+    expect(r.steps.join(' ')).toMatch(/to the 16:00 exit/);
   });
-  it('after 13:30 the check-up says close, whatever the P&L', () => {
+  it('after 13:30 it is no longer told to close', () => {
     const r = review0(p('13:45', -21));
-    expect(r.action).toBe('close');
-    expect(r.headline).toMatch(/13:30 time exit/);
+    expect(r.action).not.toBe('close');
   });
-  it('a standard fly keeps the 15:00 working close', () => {
-    const r = review0({ ...p('13:45', 2), legs: [{ strike: 7380, right: 'C', qty: 1 }, { strike: 7410, right: 'C', qty: -2 }, { strike: 7440, right: 'C', qty: 1 }], entry: { ncd: -8, maxProfit: 2200 }, strategy: 'Standard butterfly' });
-    expect(r.metrics.exitEt).toBe('15:00');
+  it('a share-settled fly closes by 15:45', () => {
+    const r = review0({ ...p('13:45', 2), underlying: 'SPY', legs: [{ strike: 7380, right: 'C', qty: 1 }, { strike: 7410, right: 'C', qty: -2 }, { strike: 7440, right: 'C', qty: 1 }], entry: { ncd: -8, maxProfit: 2200 }, strategy: 'Standard butterfly' });
+    expect(r.metrics.exitEt).toBe('15:45');
     expect(r.action).not.toBe('close');
   });
 });

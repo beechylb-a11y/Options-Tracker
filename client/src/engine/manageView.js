@@ -15,6 +15,7 @@
 import { yearsToExpiry, ivFor, plannedExit, etWall } from './portfolio.js';
 import { RATE, divYieldOf, priceRange } from './payoffCurve.js';
 import { exitRuleFor } from './data.js';
+import { exit0 } from './rules0.js';
 import { liveKey, markOf } from '../live/liveStore.js';
 
 // Trading time for an intraday chart: 6.5 h is one trading day, 252 of them a year,
@@ -83,7 +84,7 @@ export function positionCurve(p, legs, spot, { now = new Date(), banked = 0 } = 
     const bellH = Math.max(0.05, (BELL_MIN - from) / 60);
     const T = bellH * IDPH;
     dteOf = () => T;
-    closeEt = exitRuleFor('0DTE', p.strategy).closeEt || '15:00';
+    closeEt = exitRuleFor('0DTE', p.strategy).closeEt || exit0(p.underlying).exitEt;
     const exitH = Math.max(0, (hm(closeEt) - from) / 60);
     closeDay = Math.min(T, exitH * IDPH);
   } else {

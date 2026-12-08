@@ -101,9 +101,9 @@ describe('Journal pictures', () => {
     expect(p.projected).toBe(640);                  // 320 over 15 days → 30 days
     expect(p.points.length).toBe(15);
   });
-  it('builds week cards with the entry-by-12:00 rule from 0DTE ticket times', () => {
+  it('builds week cards with an entry-by rule from 0DTE ticket times', () => {
     expect(mondayOf('2026-11-05')).toBe('2026-11-02');
-    const w = weekCards(t);
+    const w = weekCards(t, { cutoff: '12:00' });
     expect(w[0]).toMatchObject({ monday: '2026-11-09', total: 200, early: { kept: 0, of: 1 } });
     expect(w[1]).toMatchObject({ monday: '2026-11-02', total: 120, early: { kept: 3, of: 4 }, label: '2–6 Nov' });
     expect(w[1].late.map(x => x.ref)).toEqual(['3']);

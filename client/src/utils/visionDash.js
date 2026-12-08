@@ -3,6 +3,7 @@
 // with the header, the Journal or Analytics. Dates are New York session dates.
 
 import { isCashSettled0 } from '../engine/data';
+import { exit0 } from '../engine/rules0';
 
 const DAY = 864e5;
 const pnlOf = t => parseFloat(t['Total P&L ($)']) || 0;
@@ -106,8 +107,9 @@ export function monthActivity(trades, decisions, todayISO, sessionDateOf = s => 
 
 /**
  * What needs you on the open book: a 45DTE position at or inside 21 DTE is a roll /
- * close decision (the tastylive rule the engine plans with); a 0DTE position still open
- * after 13:30 New York is past its time exit.
+ * close decision (the tastylive rule the engine plans with); a share-settled 0DTE still
+ * open from 15:30 New York is in its close window (cash settled is held to the bell —
+ * rules0.js, 8 Dec 2026).
  * @param rows /api/positions/open rows; expiries: ticketRef → { expiry: 'yyyymmdd' }
  */
 export function needsYou(rows, expiries, { todayYmd, nyMinutes }) {
@@ -118,7 +120,7 @@ export function needsYou(rows, expiries, { todayYmd, nyMinutes }) {
     const ex = expiries && expiries[r.ticketRef] && expiries[r.ticketRef].expiry;
     const dte = ex ? days(todayYmd, ex) : null;
     if (/45/.test(r.engine || '') && dte != null && dte <= 21) out.push({ row: r, kind: 'roll', title: 'Roll due', badge: `${dte} DTE`, dte });
-    else if (/0dte/i.test(r.engine || '') && nyMinutes >= 13 * 60 + 30) out.push({ row: r, kind: 'exit', title: 'Exit due', badge: 'past 13:30', dte });
+    else if (/0dte/i.test(r.engine || '') && !exit0(r.underlying).hold && nyMinutes >= exit0(r.underlying).windowMin) out.push({ row: r, kind: 'exit', title: 'Close due', badge: `by ${exit0(r.underlying).exitEt}`, dte });
   }
   return out;
 }
@@ -139,10 +141,9 @@ const ymdDays = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(4, 6) - 
 const ymdShift = (y, n) => { const d = new Date(Date.UTC(+y.slice(0, 4), +y.slice(4, 6) - 1, +y.slice(6, 8)) + n * DAY); return d.toISOString().slice(0, 10).replace(/-/g, ''); };
 const hhmm = s => { const m = /^(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? +m[1] * 60 + +m[2] : null; };
 
-/** The 0DTE exit clock when the check-up has none: iron fly 13:30, cash-settled 15:30, the rest 15:45 (ET). */
+/** The 0DTE exit clock when the check-up has none (rules0.js): cash settled held to the 16:00 settlement, the rest out by 15:45 (ET). */
 export function ruleExitEt(row) {
-  if (/iron\s*(fly|butterfly)/i.test(String(row && row.strategy || ''))) return '13:30';
-  return isCashSettled0(row && row.underlying) ? '15:30' : '15:45';
+  return exit0(row && row.underlying).exitEt;
 }
 
 /**

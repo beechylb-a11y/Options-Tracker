@@ -60,11 +60,13 @@ describe('tiles', () => {
     const decs = [{ Timestamp: '2026-11-17T15:00:00Z', Status: 'Open' }, { Timestamp: '2026-11-17T16:00:00Z', Status: 'Cancelled' }, { Timestamp: '2026-10-30T15:00:00Z', Status: 'Closed' }];
     expect(monthActivity(trades, decs, TODAY)).toEqual({ opened: 1, closed: 6, won: 4, lost: 2 });
   });
-  it('flags a 45DTE position inside 21 DTE and a 0DTE one past 13:30', () => {
-    const rows = [{ ticketRef: '72', engine: '45DTE', qtyOpen: 1 }, { ticketRef: '80', engine: '0DTE', qtyOpen: 2 }, { ticketRef: '81', engine: '45DTE', qtyOpen: 0 }];
+  it('flags a 45DTE position inside 21 DTE and a share-settled 0DTE in its 15:30–15:45 close window', () => {
+    const rows = [{ ticketRef: '72', engine: '45DTE', qtyOpen: 1 }, { ticketRef: '80', engine: '0DTE', underlying: 'SPY', qtyOpen: 2 },
+      { ticketRef: '82', engine: '0DTE', underlying: 'SPX', qtyOpen: 1 }, { ticketRef: '81', engine: '45DTE', qtyOpen: 0 }];
     const ex = { 72: { expiry: '20261210' }, 81: { expiry: '20261120' } };
-    expect(needsYou(rows, ex, { todayYmd: '20261119', nyMinutes: 12 * 60 }).map(x => [x.row.ticketRef, x.badge])).toEqual([['72', '21 DTE']]);
-    expect(needsYou(rows, ex, { todayYmd: '20261119', nyMinutes: 14 * 60 }).map(x => x.kind)).toEqual(['roll', 'exit']);
+    expect(needsYou(rows, ex, { todayYmd: '20261119', nyMinutes: 14 * 60 }).map(x => [x.row.ticketRef, x.badge])).toEqual([['72', '21 DTE']]);
+    // SPX is cash settled: held to the bell, never "close due".
+    expect(needsYou(rows, ex, { todayYmd: '20261119', nyMinutes: 15 * 60 + 35 }).map(x => [x.row.ticketRef, x.kind, x.badge])).toEqual([['72', 'roll', '21 DTE'], ['80', 'exit', 'by 15:45']]);
     expect(needsYou(rows, { 72: { expiry: '20261231' } }, { todayYmd: '20261119', nyMinutes: 600 })).toEqual([]);
   });
   it('projects the month return at today\'s pace', () => {

@@ -169,7 +169,7 @@ const note = { fontSize: 12.5, color: C.grey, lineHeight: 1.45, minWidth: 0 };
  * @param stageWhyNot text shown instead of the button when staging is not possible
  * @param tif         'DAY' | 'GTC' for the profit target(s)
  * @param entryTif    'CUTOFF' | 'GTC' | 'DAY' for the entry — 0DTE CUTOFF: a DAY order the bridge cancels at
- *                    12:30 ET if unfilled (TWS rejects GTD on SPX-type combos); 45DTE GTC
+ *                    11:00 ET if unfilled (TWS rejects GTD on SPX-type combos); 45DTE GTC
  * @param orderRef    tag on the TWS orders
  * @param editor      the inline controls (ProfitTaker variant="card")
  * @param onStaged    called after TWS accepted the staged orders
@@ -206,7 +206,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
   const desc = [head.underlying, head.expiryLabel, strikes].filter(Boolean).join(' ');
   const paper = health && health.mode === 'paper';
   const cutoff = entryTif === 'CUTOFF' || entryTif === 'GTD';
-  const entryTifLabel = cutoff ? 'DAY · cancels 12:30 ET' : entryTif;
+  const entryTifLabel = cutoff ? 'DAY · cancels 11:00 ET' : entryTif;
 
   async function stage() {
     if (!bridgeUrl || !stageLegs) return;
@@ -337,7 +337,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
               ) : accounts.length === 1 ? <span style={{ fontFamily: MONO, fontSize: 12.5, color: C.soft }}>{accounts[0]}</span> : null}
               <span style={note}>
                 {health && health.connected === false ? 'TWS is not connected to the bridge.'
-                  : <>Sends {openAct} {N.q} @ {N.entry.toFixed(2)}{N.hold ? ' on its own (held to expiry — no profit target)' : <> + {N.targets.length > 1 ? `${N.targets.length} profit targets` : `the profit target @ ${N.targets[0].price.toFixed(2)}`}</>} with <b>transmit off</b>. Entry is {cutoff ? <><b>DAY</b>, and the bridge <b>cancels it at 12:30 ET if nothing has filled</b> (TWS won’t take a timed order on this combo)</> : entryTifLabel}. Nothing trades until you click Transmit in TWS. No stop is sent.</>}
+                  : <>Sends {openAct} {N.q} @ {N.entry.toFixed(2)}{N.hold ? ' on its own (held to expiry — no profit target)' : <> + {N.targets.length > 1 ? `${N.targets.length} profit targets` : `the profit target @ ${N.targets[0].price.toFixed(2)}`}</>} with <b>transmit off</b>. Entry is {cutoff ? <><b>DAY</b>, and the bridge <b>cancels it at 11:00 ET if nothing has filled</b> (TWS won’t take a timed order on this combo)</> : entryTifLabel}. Nothing trades until you click Transmit in TWS. No stop is sent.</>}
                 {N.ticked && <span data-testid="tick-note" style={{ display: 'block', marginTop: 4 }}>
                   {head.underlying || 'This'} combos trade in ${N.tick.toFixed(2)} steps, so the prices above are rounded your way:
                   {' '}entry {N.entry.toFixed(2)} (ticket {N.rawEntry.toFixed(2)}){N.targets.filter(t => t.price !== t.rawPrice).map((t, i) => <span key={i}>, {t.label.toLowerCase()} {t.price.toFixed(2)} ({t.rawPrice.toFixed(2)})</span>)}.

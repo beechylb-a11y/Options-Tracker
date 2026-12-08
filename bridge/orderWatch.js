@@ -1,7 +1,7 @@
 // Watching staged orders after they leave the app (Nov 2026). Pure helpers — the
 // bridge (index.js) does the IB calls and keeps the state on disk.
 //
-// 1. The 12:30 ET cut-off. TWS rejects a GTD time-in-force on an inter-exchange combo
+// 1. The 0DTE entry cut-off (11:00 ET since 8 Dec 2026, was 12:30). TWS rejects a GTD time-in-force on an inter-exchange combo
 //    (SPX: "Inter exchange combo order should be DAY/GTC order"), so a 0DTE entry is
 //    staged as DAY and the BRIDGE cancels it at the cut-off if nothing has filled.
 //    The registry of staged orders is written to disk, so a bridge restart before

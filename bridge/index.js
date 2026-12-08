@@ -2006,7 +2006,7 @@ app.get('/api/vol-surface', async (req, res) => {
 
 // ── Stage an order in TWS, untransmitted (Nov 2026) ────────────────────────
 // POST /api/stage-order  { underlying, legs, lots, side, entry, targets, tif, entryTif, account, orderRef }
-// entryTif: 'CUTOFF' (0DTE — DAY, and the bridge cancels it at 12:30 ET if unfilled; 'GTD'
+// entryTif: 'CUTOFF' (0DTE — DAY, and the bridge cancels it at 11:00 ET if unfilled; 'GTD'
 // is read the same, since TWS rejects GTD on inter-exchange combos) | 'GTC' (45DTE) | 'DAY'.
 // The combo + its profit target(s) go to TWS with transmit = false: they appear in the
 // order window for the trader to check and Transmit there. No stop is ever sent.
@@ -2029,7 +2029,7 @@ function nextOrderIds(n) {
   });
 }
 
-// ── Staged-order watch: 12:30 ET cut-off + the market at send and at fill (Nov 2026) ──
+// ── Staged-order watch: 11:00 ET cut-off (12:30 until 8 Dec 2026) + the market at send and at fill (Nov 2026) ──
 // See orderWatch.js. Both stores are small JSON files next to this script, so a
 // restart keeps them: .staged-orders.json (what was staged, and when to pull it) and
 // .fill-quotes.json (the combo quote when each fill was reported).

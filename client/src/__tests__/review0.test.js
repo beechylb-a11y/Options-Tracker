@@ -20,27 +20,34 @@ describe('0DTE verdict', () => {
     expect(r.metrics.pnl$).toBe(64);           // (0.45 − 0.37) × 800
     expect(r.metrics.stop$).toBe(-296);
     expect(r.metrics.settle).toBe('shares');
-    expect(r.metrics.minutesToExit).toBe(150);
+    expect(r.metrics.minutesToExit).toBe(195);  // to the 15:45 close (rules0.js, 8 Dec 2026)
+    expect(r.metrics.exitEt).toBe('15:45');
   });
   it('takes profit at the target', () => {
     const r = review0({ ...base, now: { mark: 0.60, spot: 280.1, at: at(13, 0) } });
     expect(r.action).toBe('take-profit');
   });
-  it('stock-settled: past 15:00 says close by 15:45, then close now', () => {
-    const a = review0({ ...base, now: { mark: 0.48, spot: 280.6, at: at(15, 10) } });
+  it('stock-settled: before 15:30 holds, 15:30–15:45 is the close window, then close now', () => {
+    expect(review0({ ...base, now: { mark: 0.48, spot: 279.5, at: at(15, 10) } }).action).toBe('hold');
+    const a = review0({ ...base, now: { mark: 0.48, spot: 280.6, at: at(15, 35) } });
     expect(a.action).toBe('watch'); expect(a.headline).toMatch(/15:45/);
     expect(a.steps.join(' ')).toMatch(/settles into shares/);
     const b = review0({ ...base, now: { mark: 0.48, spot: 280.6, at: at(15, 50) } });
     expect(b.action).toBe('close'); expect(b.steps.join(' ')).toMatch(/assigned/);
   });
-  it('cash-settled: well clear of the strikes after 15:00, let it settle', () => {
+  it('cash-settled: from 15:30 the plan holds to settlement', () => {
     const condor = [{ strike: 6800, right: 'P', qty: 1 }, { strike: 6820, right: 'P', qty: -1 }, { strike: 6900, right: 'C', qty: -1 }, { strike: 6920, right: 'C', qty: 1 }];
     const r = review0({ legs: condor, qtyOpen: 1, entry: { ncd: 2.1, maxProfit: 210 }, underlying: 'SPX', strategy: 'Iron Condor - Normal',
-      now: { mark: -1.8, spot: 6860, sd: 8, at: at(15, 20) } });
-    expect(r.action).toBe('hold'); expect(r.headline).toMatch(/Let it settle/);
+      now: { mark: -1.8, spot: 6860, sd: 8, at: at(15, 35) } });
+    expect(r.action).toBe('hold'); expect(r.headline).toMatch(/Hold to settlement/);
+    expect(r.metrics.exitEt).toBe('16:00');
+    // Near a short into the close it still says the plan holds (amber, not "close").
+    const n = review0({ legs: condor, qtyOpen: 1, entry: { ncd: 2.1, maxProfit: 210 }, underlying: 'SPX', strategy: 'Iron Condor - Normal',
+      now: { mark: -1.8, spot: 6895, sd: 8, at: at(15, 35) } });
+    expect(n.action).toBe('watch'); expect(n.headline).toMatch(/holds to settlement/);
   });
   it('the gamma warning names the nearest short', () => {
-    const r = review0({ ...base, now: { mark: 0.50, spot: 279.8, at: at(14, 40) } });
+    const r = review0({ ...base, now: { mark: 0.50, spot: 279.8, at: at(15, 40) } });
     expect(r.action).toBe('watch'); expect(r.steps[0]).toMatch(/Gamma.*280C/);
   });
 });

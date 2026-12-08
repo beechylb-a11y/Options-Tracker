@@ -18,16 +18,17 @@
 // credit trade the combo is defined with each leg's side flipped: selling it opens
 // exactly the ticket's legs.
 //
-// Entry time-in-force (17 Nov 2026, reworked 18 Nov): a 0DTE entry must not rest into
-// the afternoon — no 0DTE opens after 12:00 ET. It was sent as GTD 12:30 ET, but TWS
+// Entry time-in-force (17 Nov 2026, reworked 18 Nov): a 0DTE entry must not rest past
+// the entry window — 10:45–11:00 New York since 8 Dec 2026 (client engine/rules0.js;
+// the cut-off was 12:30 until then). It was sent as GTD, but TWS
 // rejects GTD on a combo it routes across exchanges ("Inter exchange combo order should
 // be DAY/GTC order" — every SPX spread). So the entry goes DAY and the BRIDGE cancels it
-// at 12:30 ET if it has not filled (index.js, cut-off watcher; survives a restart).
+// at the cut-off if it has not filled (index.js, cut-off watcher; survives a restart).
 // A 45DTE entry goes GTC. The profit target keeps its own TIF (0DTE DAY, 45DTE GTC): if
 // the entry fills, the target must not vanish with the trade still on.
 
 export const STAGE_MAX_LOTS = 50;
-export const GTD_CUTOFF_ET = '12:30';
+export const GTD_CUTOFF_ET = '11:00';
 
 const NY = 'America/New_York';
 function nyParts(ms) {
@@ -55,8 +56,8 @@ const isWeekend = ymd => { const w = new Date(Date.UTC(+ymd.slice(0, 4), +ymd.sl
 
 /**
  * The GTD for a 0DTE entry: the next New York session whose cut-off is still ahead —
- * today's if it's before 12:30 ET, else the next weekday — capped at the legs' expiry.
- * Staged from Melbourne the evening before, that's the coming session's 12:30.
+ * today's if it's before the cut-off (11:00 ET), else the next weekday — capped at the legs' expiry.
+ * Staged from Melbourne the evening before, that's the coming session's cut-off.
  * @returns { goodTillDate: 'yyyymmdd hh:mm:ss US/Eastern', ymd, label } | { error }
  */
 export function gtdFor(expiry, now = Date.now(), cutoff = GTD_CUTOFF_ET) {
@@ -79,7 +80,7 @@ const round2 = x => Math.round(x * 100) / 100;
  * @param p.targets     [{ qty, price }] — price per share, positive (0.50 to buy back a credit)
  * @param p.tif         'DAY' | 'GTC' for the targets (0DTE → DAY)
  * @param p.entryTif    'CUTOFF' (or 'GTD') | 'GTC' | 'DAY' for the entry. CUTOFF stages a DAY order
- *                      and returns cancelAt (12:30 ET) for the bridge to cancel it if unfilled —
+ *                      and returns cancelAt (11:00 ET) for the bridge to cancel it if unfilled —
  *                      TWS rejects GTD on inter-exchange combos. 45DTE → GTC. Left out: DAY.
  * @param p.now         ms, for tests (default Date.now())
  * @param p.account     IB account code (optional: TWS uses its default)

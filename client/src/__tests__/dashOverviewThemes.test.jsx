@@ -21,14 +21,15 @@ afterEach(cleanup);
 describe('exit clock', () => {
   it('0DTE counts down to the check-up exit time, else the rule time', () => {
     const row = { is0: true, underlying: 'XSP', strategy: 'Iron condor', r: { entryTime: '10:30' } };
-    expect(ruleExitEt(row)).toBe('15:30');
+    // rules0.js (8 Dec 2026): cash settled held to the 16:00 settlement, the rest out by 15:45.
+    expect(ruleExitEt(row)).toBe('16:00');
     expect(ruleExitEt({ underlying: 'SPY', strategy: 'Credit spread' })).toBe('15:45');
-    expect(ruleExitEt({ underlying: 'SPX', strategy: 'Iron fly' })).toBe('13:30');
+    expect(ruleExitEt({ underlying: 'SPX', strategy: 'Iron fly' })).toBe('16:00');
     const c = exitClock(row, { nowMin: 13 * 60 + 16, todayYmd: '20261203' });
-    expect(c).toMatchObject({ big: '2h 14', sub: 'to 15:30', due: false, sortKey: 134 });
-    expect(c.frac).toBeCloseTo(166 / 300, 3);
+    expect(c).toMatchObject({ big: '2h 44', sub: 'to 16:00', due: false, sortKey: 164 });
+    expect(c.frac).toBeCloseTo(166 / 330, 3);
     expect(exitClock({ ...row, exitEt: '15:00', minutesToExit: 20 }, { nowMin: 0, todayYmd: '20261203' })).toMatchObject({ big: '20m', sub: 'to 15:00', due: true });
-    expect(exitClock(row, { nowMin: 15 * 60 + 40, todayYmd: '20261203' })).toMatchObject({ big: 'Now', due: true });
+    expect(exitClock(row, { nowMin: 16 * 60 + 1, todayYmd: '20261203' })).toMatchObject({ big: 'Now', due: true });
   });
   it('45DTE counts days to the 21 DTE close (the check-up close day, else expiry less 21)', () => {
     const spx = { is0: false, expiry: '20270115', startYmd: '20261202' };
