@@ -7,6 +7,7 @@ import { normalisePosition, planText, savePlan } from '../utils/ticketMath';
 import ReactDOM from 'react-dom';
 import { edgePassVerdict } from '../engine/edgeGate';
 import { calc0DTE } from '../engine/calc0dte';
+import { gammaCheckOf } from '../engine/gammaCheck';
 import { calc45DTE } from '../engine/calc45dte';
 import { UNDERLYING_LIST, resolveCashType, exitRuleFor, EXIT_RULES } from '../engine/data';
 import { tradingSession, ticketSession, fmtSessionDate } from '../engine/session';
@@ -1750,7 +1751,12 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
             delta: fv(i0, 'delta'), gamma: fv(i0, 'gamma'), theta: fv(i0, 'theta'), regime: r.regime || null, dir: r.dirLabel || null,
             // Strike-distance learning (Oct 2026): the anchors the credit spreads are built on.
             ivxEM: r.ivxEM > 0 ? +r.ivxEM.toFixed(2) : null, em365V1D: r.em365V1D > 0 ? +r.em365V1D.toFixed(2) : null,
-            exitTarget: r.exitTarget ? (r.exitTarget.hold ? 'hold' : r.exitTarget.target) : null }
+            exitTarget: r.exitTarget ? (r.exitTarget.hold ? 'hold' : r.exitTarget.target) : null,
+            // Gamma check (Dec 2026): per-leg greeks with their source, TWS's theta
+            // convention, the greek consistency and the greek-free real-vs-implied ratio.
+            gammaCheck: r.greeks ? gammaCheckOf({ gamma: fv(i0, 'gamma'), theta: fv(i0, 'theta'), atr: fv(i0, 'atr'),
+              hoursLeft: ses.hoursToBell ?? fv(i0, 'hours'), sdLeft: r.emRemaining, spot: price, hoursToBell: ses.hoursToBell,
+              legRows: legGreeks && legGreeks.bag === '0' ? legGreeks.rows : null }) : null }
         : { iv: fv(i45, 'iv'), ivr: fv(i45, 'ivr'), hv: fv(i45, 'hv'), vix: fv(i45, 'vix'), dte: fv(i45, 'dte'), outlook: i45.outlook || null, regime: r.regime || null, sessionBasis: ses.basis },
       decisionTs: extra.decisionTs || null,
       // Engine version stamps (Nov 2026): the build and the engine rules behind this verdict.
@@ -2541,7 +2547,12 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
       if (Array.isArray(d.legs)) {
         fetchedRows = d.legs.filter(l => l.greeks && l.greeks.delta != null && isFinite(l.greeks.delta))
           .map(l => ({ strike: Number(l.strike), right: String(l.right || '').toUpperCase(),
-            delta: l.greeks.delta, iv: l.greeks.iv, ...(l.expiry ? { expiry: String(l.expiry) } : {}) }));
+            delta: l.greeks.delta, iv: l.greeks.iv, ...(l.expiry ? { expiry: String(l.expiry) } : {}),
+            // Gamma check (Dec 2026): each leg's gamma, theta, price and which
+            // computation served it (13 = IB's model, 'bs' = the bridge's own), so the
+            // shadow loop can settle TWS's theta convention and spot mixed nets.
+            qty: l.qty ?? null, gamma: l.greeks.gamma ?? null, theta: l.greeks.theta ?? null,
+            optPrice: l.greeks.optPrice ?? null, tickType: l.greeks.tickType ?? null }));
         setLegGreeks({ bag, asOf: d.asOf || new Date().toISOString(), rows: fetchedRows });
       }
       fetchedLegs = legsSrc;
@@ -3724,7 +3735,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
                 {n.fix && (
                   <div data-testid="gamma-fix" style={{marginTop:4,fontSize:13,lineHeight:1.5,color:'var(--c-c9d1d9)'}}>
                     {n.fix.suspect && <div style={{color:'var(--c-e3b341)',marginBottom:4}}>
-                      A number this large usually means the greeks are stale, for one leg, or typed by hand — fetch greeks again before acting on it.</div>}
+                      {n.fix.cost > 6 ? 'A number this large usually means the greeks are stale, for one leg, or typed by hand' : 'The greeks don\u2019t hang together (gamma and theta read as different conventions)'} — fetch greeks again before acting on it.</div>}
                     <ol style={{margin:'2px 0 4px 18px',padding:0,listStyle:'decimal'}}>
                       {n.fix.steps.map(st => <li key={st.kind}>{st.text}</li>)}
                     </ol>
@@ -5448,7 +5459,10 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
                     ? [{to:0.80,color:'var(--c-f85149)'},{to:1.25,color:'var(--c-d29922)'},{to:2.0,color:'var(--c-e3b341)'},{to:3,color:'var(--c-3fb950)'}]
                     : [{to:0.80,color:'var(--c-3fb950)'},{to:1.25,color:'var(--c-e3b341)'},{to:2.0,color:'var(--c-d29922)'},{to:3,color:'var(--c-f85149)'}]}
                   display={r.greeks.gMag.toFixed(2) + 'd'}
-                  sublabel={r.greeks.gRiskSignal + ' — ' + r.greeks.gRiskAction} />
+                  sublabel={r.greeks.gRiskSignal + ' — ' + r.greeks.gRiskAction
+                    // Gamma check (Dec 2026): the same reading without greeks, and whether they agree.
+                    + (r.greeks.rvIv != null ? ` · Realised ÷ implied move left: ${Math.sqrt(r.greeks.rvIv).toFixed(2)}×` : '')
+                    + (r.greeks.gConsistency != null ? ` · greek check ${r.greeks.gConsistency.toFixed(2)}${r.greeks.greeksOdd ? ' (out of range)' : ''}` : '')} />
                 {r.greeks.thetaPaid ? (
                   <div className="text-[12px] text-[var(--c-a8b2be)]" style={{padding:'6px 8px',borderRadius:4,background:'var(--c-0d1117)',border:'1px solid var(--c-21262d)'}}>
                     <b style={{color:'var(--c-e3a008)'}}>Position pays decay</b> · {r.greeks.dsAction}

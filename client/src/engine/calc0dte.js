@@ -13,6 +13,7 @@ import { fitToListed, normListed, unlistedLegs } from './listedStrikes.js';
 import { legQty } from './legQty.js';
 import { rangeLeft } from './creditSide';
 import { cvar95, losingRun, sizeSteps } from './sizing.js';
+import { consistency as greekConsistency, realVsImplied, thetaConvention, CONSISTENCY_BAND } from './gammaCheck.js';
 
 // Index sets over the first seven entries of STRATS_0DTE (the non-spread block
 // that `base` covers), keyed on profit locus. A 'pin' needs price to stop at the
@@ -274,7 +275,7 @@ export function gammaMoveCost(gamma, theta, atr, hoursExposed = null) {
 // about what does NOT help: moving strikes or trading smaller scales gamma and
 // theta together, so the ratio stays put.
 export const LONG_GAMMA_STRATS = ['Bull call spread', 'Bear put spread', 'Long Condor - Reversed'];
-export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat, hours = null }) {
+export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat, hours = null, odd = false }) {
   const ratio = Math.sqrt(cost);
   // Already a long-gamma structure (a debit vertical that has run to its short strike
   // reads short gamma): "switch to a debit spread" was the advice on a debit spread.
@@ -295,7 +296,8 @@ export function gammaFixFor({ cost, sd, atr, blocked, underlying, legStrat, hour
         : '. Short gamma loses when price moves more than the premium pays for.'),
     // Far past any realistic ratio usually means greeks that do not belong together
     // (stale, single-leg, or typed), not a market moving 10x its implied range.
-    suspect: cost > 6,
+    // ...or greeks whose consistency is out of band (gammaCheck.js, Dec 2026).
+    suspect: cost > 6 || !!odd,
     notFixes: isLongGamma ? '' : 'Moving the short strikes further out, or trading fewer contracts, does not change this — gamma and decay shrink together, so only the dollars at stake change.',
     steps: isLongGamma ? [
       { kind: 'rebuild', text: 'Check the strikes against live price: if the long leg is now deep in the money, rebuild the spread at the money.' },
@@ -2640,7 +2642,20 @@ export function calc0DTE(inputs) {
       edgePhase = 'neutral';
     }
 
+    // Gamma check (Dec 2026, gamma gate review items 1 and 4). Consistency is
+    // ½·|Γ|·(implied move left)²÷|Θ|: stable when Γ and Θ come from one convention, far
+    // off when they don't (TWS's undocumented 0DTE theta, a net mixing IB-model and
+    // bridge-computed legs, wings cancelling the body). rvIv is the move cost with Γ and
+    // Θ cancelled out: (realised move over the hours left ÷ implied move left)².
+    // Logged and shown; the gate itself is unchanged.
+    const gConsistency = greekConsistency(gamma, thetaAbs, emRemaining);
+    const rvIv = realVsImplied(atr, gammaHours, emRemaining);
+    const greeksOdd = gConsistency != null && (gConsistency < CONSISTENCY_BAND.lo || gConsistency > CONSISTENCY_BAND.hi);
+    const legSrcs = new Set(_lg.map(r => (r.tickType === 'bs' ? 'bs' : r.tickType != null ? 'tws' : null)).filter(Boolean));
+    const greeksMixed = legSrcs.size > 1;
+    const thetaConv = _lg.length ? thetaConvention(_lg, { spot: price, hoursToBell: gammaHours }) : null;
     greeks = { tEdge, tEdgeFlat, gRisk, gMag, gMagDay, gHours: _mc ? _mc.hours : null, gShort, moveSD, dsMax, dsRaw, dsCapped, beDist, dsATR, tEdgeSignal, tEdgeAction, gRiskSignal, gRiskAction, dsSignal, dsAction, sweetSpot, thetaPaid, thetaAbs,
+      gConsistency, rvIv, greeksOdd, greeksMixed, thetaConv: thetaConv ? thetaConv.label : null,
       // Directional Edge
       directionalGain, thetaPressure, edgeRatio, edgeThreshold, edgeSignal, edgeAction, edgePhase,
       remainingMove, isCreditStrat, isDebitDir, isBflyCondor
@@ -2651,6 +2666,13 @@ export function calc0DTE(inputs) {
   const blockers = [];
   const warnings = [];
   if (greeksOtherStrikes) warnings.push('Greeks are for other strikes — the strikes changed after the last fetch, so the greek gauges and gates are off until you Fetch Greeks again');
+  if (greeks && greeks.greeksOdd) {
+    warnings.push(`Greeks don't hang together — ½·gamma·(move left)² is ${greeks.gConsistency.toFixed(2)}× theta, outside ${CONSISTENCY_BAND.lo}–${CONSISTENCY_BAND.hi}. `
+      + 'Fetch Greeks again before trusting the gamma gauge or gate');
+  }
+  if (greeks && greeks.greeksMixed) {
+    warnings.push('Greeks mix TWS model legs with legs the bridge priced itself — two theta conventions in one net, so the gamma gauge is rough');
+  }
   const missingSize = win <= 0 || risk <= 0 || popFrac <= 0;
   let hardBlocker = '';
   if (!hasPrice) hardBlocker = 'Enter underlying price to generate a decision';
@@ -2712,7 +2734,7 @@ export function calc0DTE(inputs) {
     // The SPX 7370/7415 bull call of 1 Dec was blocked this way. Warning only.
     const blocked = greeks.gMag > MOVE_COST_BANDS.block && !LONG_GAMMA_STRATS.includes(legStrat);
     if (blocked) blockers.push('Gamma risk too high');
-    gammaFix = gammaFixFor({ cost: greeks.gMag, sd: greeks.moveSD, atr, blocked, underlying, legStrat, hours: greeks.gHours });
+    gammaFix = gammaFixFor({ cost: greeks.gMag, sd: greeks.moveSD, atr, blocked, underlying, legStrat, hours: greeks.gHours, odd: greeks.greeksOdd });
   }
   if (frictions && frictions.signal === 'prohibitive') {
     warnings.push(`Frictions ${(frictions.pct * 100).toFixed(0)}% of max profit `

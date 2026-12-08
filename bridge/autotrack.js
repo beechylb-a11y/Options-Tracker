@@ -50,6 +50,7 @@ const log = (...a) => console.log(`[autotrack] ${new Date().toISOString()}`, ...
 // The app's own scan and recording code, loaded through autotrack/hook.mjs.
 const { fetchScanData, computeScan, newScanCache } = await import('../client/src/utils/multiScan.js');
 const { recordScanResults, quotesFor } = await import('../client/src/utils/scanRecord.js');
+const { tradingSession } = await import('../client/src/engine/session.js');
 const { comboFromQuotes, quoteKey, SCAN_SOURCE } = await import('../client/src/engine/scanShadow.js');
 const { initTrack, stepTrack, finishTrack } = await import('../client/src/engine/realMarks.js');
 const { engineCommit, rulesHash } = await import('../client/engineVersion.mjs');
@@ -109,7 +110,8 @@ async function runScan(mode, slot) {
     if (!ctx.health.connected) throw new Error('bridge up, TWS not connected');
     const names = ctx.names[mode];
     const { mergedData } = await fetchScanData({ mode, underlyings: names, bridgeUrl: BRIDGE, cache: newScanCache() });
-    const results = computeScan(mode, names, mergedData);
+    // The hours actually left at this slot (Dec 2026): a 13:00 scan is not a full day.
+    const results = computeScan(mode, names, mergedData, { session: tradingSession() });
     const r = await recordScanResults({ mode, results, bridgeUrl: BRIDGE, post: store.insertShadow, source: SCAN_SOURCE.auto,
       account: ctx.account, engineCommit: ENGINE.commit, rulesHash: ENGINE.rules });
     Object.assign(run, { ok: true, results: results.length, recorded: r.recorded, quoted: r.quoted,
