@@ -139,7 +139,7 @@ function loadScanLists() {
   try { return JSON.parse(localStorage.getItem(SCAN_LISTS_KEY)) || {}; } catch (e) { return {}; }
 }
 
-export default function DecisionEngine({ authenticated, account, accounts }) {
+export default function DecisionEngine({ authenticated, account, accounts, onAccountChange }) {
   // The open 45DTE book against the greek limits, for the tickets' warnings. Rounded
   // so the ticket only re-scores when the book really moves, not on every tick.
   const book45Raw = useBook45(account, { enabled: !!authenticated });
@@ -1415,6 +1415,7 @@ export default function DecisionEngine({ authenticated, account, accounts }) {
           </div>
           <EnginePanel mode={t.mode} onLogTrade={handleEngineLog} createdAt={t.createdAt} book45={book45} capital={capital}
             accountConfig={accounts?.find(a => a.id === account) || {}}
+            accounts={accounts} onPickAccount={onAccountChange}
             strategyHistory={strategyHistory} captureStats={captureStats}
             seed={t.seed} initialState={t.state}
             toast={showToast}
