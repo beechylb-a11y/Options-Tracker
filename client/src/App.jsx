@@ -188,7 +188,7 @@ export default function App() {
         <PageBoundary key={tab} name={PAGE_NAMES[tab]}>
         {tab === 'dashboard' && <Dashboard authenticated={authenticated} account={selectedAccount} accounts={accounts} onAccountsChange={setAccounts} onNavigate={setTab} />}
         {tab === 'trades' && <Trades authenticated={authenticated} account={selectedAccount} accounts={accounts} />}
-        {tab === 'decision' && <DecisionEngine authenticated={authenticated} account={selectedAccount} accounts={accounts} />}
+        {tab === 'decision' && <DecisionEngine authenticated={authenticated} account={selectedAccount} accounts={accounts} onAccountChange={setSelectedAccount} />}
         {tab === 'journal' && <Journal authenticated={authenticated} account={selectedAccount} accounts={accounts} onAccountsChange={setAccounts} />}
         {tab === 'analytics' && <Analytics authenticated={authenticated} account={selectedAccount} accounts={accounts} />}
         {tab === 'reports' && <Reports authenticated={authenticated} account={selectedAccount} accounts={accounts} />}

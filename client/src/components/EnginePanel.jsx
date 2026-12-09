@@ -535,7 +535,7 @@ function DeltaStrip({ strat, check, plan, method, onMethod, builtBy, confirmed, 
   );
 }
 
-export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyHistory, captureStats, seed, initialState, onStateChange, onSummary, toast, onOpenInTab, createdAt, book45, capital }) {
+export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts, onPickAccount, strategyHistory, captureStats, seed, initialState, onStateChange, onSummary, toast, onOpenInTab, createdAt, book45, capital }) {
   const is0 = mode === '0dte';
   const acfg = accountConfig || {};
   // Notices go through the parent's toast (top-right, auto-dismiss). Falls back
@@ -1988,7 +1988,12 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
   // Log gate. A blocker no longer leaves a green button under a red banner: it
   // turns the button into the reason, with a deliberate "Log anyway" for the cases
   // where the trader knows better (paper, legging in, a data glitch).
-  const logGate = bannerGrade === 'weak' && !blockers.length
+  // No account picked (Dec 2026): the header defaults to "All accounts", and a trade
+  // has to be written to one. The button used to stay green and only raise a toast,
+  // which read as a broken button in the entry window; now it says so itself.
+  const logGate = !accountConfig?.id
+      ? { ok: false, tone: 'warn', pick: true, label: 'Pick an account first', why: 'A trade is logged to one account — choose it here or in the header' }
+    : bannerGrade === 'weak' && !blockers.length
       ? { ok: false, tone: 'muted', label: 'Weak setup — not logged', why: 'Composite below 35' }
     : missingInputs ? { ok: false, tone: 'muted', label: 'Log trade · enter sizing first', why: 'Win, risk and POP are blank' }
     : blockers.length ? { ok: false, tone: 'bad', anyway: true,
@@ -4196,11 +4201,20 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, strategyH
               <div style={{display:'flex',flexDirection:'column',gap:4}}>
                 <button data-testid="log-trade" disabled title={logGate.why}
                   style={{padding:'12px 18px',borderRadius:10,minHeight:46,fontSize:14,fontWeight:600,cursor:'not-allowed',
-                    border:`1px solid ${logGate.tone === 'bad' ? 'var(--c-6e2427)' : 'var(--c-30363d)'}`,
-                    background: logGate.tone === 'bad' ? 'var(--c-2d0f11)' : 'var(--c-1c2128)',
-                    color: logGate.tone === 'bad' ? 'var(--c-f85149)' : 'var(--c-8b949e)'}}>
+                    border:`1px solid ${logGate.tone === 'bad' ? 'var(--c-6e2427)' : logGate.tone === 'warn' ? 'var(--c-9e6a03)' : 'var(--c-30363d)'}`,
+                    background: logGate.tone === 'bad' ? 'var(--c-2d0f11)' : logGate.tone === 'warn' ? 'var(--c-1f1a0d)' : 'var(--c-1c2128)',
+                    color: logGate.tone === 'bad' ? 'var(--c-f85149)' : logGate.tone === 'warn' ? 'var(--c-d29922)' : 'var(--c-8b949e)'}}>
                   {logGate.label}
                 </button>
+                {logGate.pick && onPickAccount && (accounts || []).length > 0 && (
+                  <select data-testid="log-pick-account" aria-label="Account to log to" value=""
+                    onChange={e => { if (e.target.value) onPickAccount(e.target.value); }}
+                    style={{padding:'7px 10px',borderRadius:8,border:'1px solid var(--c-9e6a03)',background:'var(--c-0d1117)',
+                      color:'var(--c-e6edf3)',fontSize:14,fontWeight:600}}>
+                    <option value="">Choose account…</option>
+                    {accounts.map(a => <option key={a.id} value={a.id}>{a.name || a.id}</option>)}
+                  </select>
+                )}
                 {logGate.anyway && (
                   <button data-testid="log-anyway" onClick={handleLog}
                     title="Write this ticket despite the blocker — it is logged with the blocker in its notes"
