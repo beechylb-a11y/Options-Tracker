@@ -47,6 +47,21 @@ export function waitOver(d, { now = new Date(), settled = 0 } = {}) {
  * @returns { open, accepted, waiting, declined } — each [{ s, d }]; accepted also lists
  *   accepted proposals that the engine no longer shows (still queued until built).
  */
+/**
+ * The latest accepted-and-built decision for a suggestion id, or null. Decisions are
+ * keyed on id + title, so a reworded proposal about a rule already live (e.g. "Keep
+ * passing on setups under 75" after "Pass on tickets under 75" was built) has no
+ * decision of its own; this finds what was built under the same id.
+ */
+export function builtFor(decisions, id) {
+  let best = null;
+  for (const d of Object.values(decisions || {})) {
+    if (!d || d.id !== id || d.decision !== 'accepted' || !d.built) continue;
+    if (!best || String(d.builtAt || d.at) > String(best.builtAt || best.at)) best = d;
+  }
+  return best;
+}
+
 export function placeSuggestions(suggestions, decisions, ctx = {}) {
   const out = { open: [], accepted: [], waiting: [], declined: [] };
   const seen = new Set();
@@ -54,7 +69,12 @@ export function placeSuggestions(suggestions, decisions, ctx = {}) {
     const k = keyOf(s);
     seen.add(k);
     const d = (decisions || {})[k];
-    if (!d) out.open.push({ s, d: null });
+    const prior = d ? null : builtFor(decisions, s.id);
+    // A "keep" of a rule you already accepted and had built: nothing to decide, it is live.
+    if (!d && prior && s.tone === 'keep') out.accepted.push({ s, d: { ...prior, confirms: true } });
+    // A change to a rule you had built: say what it would replace.
+    else if (!d && prior) out.open.push({ s, d: null, prior });
+    else if (!d) out.open.push({ s, d: null });
     else if (d.decision === 'accepted') out.accepted.push({ s, d });
     else if (d.decision === 'declined') out.declined.push({ s, d });
     else if (d.decision === 'waiting') (waitOver(d, ctx) ? out.open : out.waiting).push({ s, d: waitOver(d, ctx) ? { ...d, back: true } : d });

@@ -11,9 +11,9 @@
 // current setting. Nothing is proposed from fewer than SUGGEST_N settled verdicts.
 
 import { calibrate, outcomeOf } from './calibration.js';
-import { MOVE_COST_BANDS } from './calc0dte.js';
+import { MOVE_COST_BANDS, GAMMA_RULER_LIVE } from './calc0dte.js';
 import { STRATEGY_CASH_TYPE } from './data.js';
-import { learnSuggestions } from './learn.js';
+import { learnSuggestions, fmtTot, THIN_DAYS } from './learn.js';
 import { EDGE_SETUP_WEIGHT, EDGE_SIZING, blendEdge } from './edgeScore.js';
 import { EDGE_PASS_BELOW } from './edgeGate.js';
 import { sessionMeanTest, wildClusterTest, sessionsNeeded, iccOf, walkForward, bootShare } from './gateStats.js';
@@ -48,7 +48,9 @@ export function thresholdTest(outs, { candidates, allow, current }) {
   }
   if (!best) return null;
   const cur = { train: score(train, current), test: score(test, current) };
-  return { best: best.t, current, train: { best: best.train, current: cur.train }, test: { best: score(test, best.t), current: cur.test } };
+  return { best: best.t, current, train: { best: best.train, current: cur.train },
+    test: { best: score(test, best.t), current: cur.test, all: { n: test.length, R: sumR(test) },
+      days: new Set(test.map(o => String(o.row.session_date))).size } };
 }
 
 const fmtR = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'R';
@@ -249,13 +251,30 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
   }
   const sess = o => String(o.row.session_date);
   const LEVELS = [1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0, 99];
+  const FULL_SESSION_TO_BELL = 6.5;
+  const rulerOf = {
+    atr: r => Number(r.move_cost),
+    horizon: r => {
+      const h = Number((r.inputs || {}).hoursToBell ?? (r.inputs || {}).hours);
+      const mc = Number(r.move_cost);
+      return (Number.isFinite(h) && h > 0 && Number.isFinite(mc))
+        ? mc * Math.min(1, h / FULL_SESSION_TO_BELL) : null;
+    },
+    implied: r => {
+      const i = r.inputs || {};
+      const g = Math.abs(Number(i.gamma)), th = Math.abs(Number(i.theta)), sd = Number(i.sdLeft);
+      return (g > 0 && th > 0 && sd > 0) ? 0.5 * g * sd * sd / th : null;
+    },
+  };
+  // The block reads the live ruler (hours exposed since PR #27); full day where a row has no hours.
+  const liveCost = r => { const v = rulerOf[GAMMA_RULER_LIVE](r); return Number.isFinite(v) ? v : Number(r.move_cost); };
   if (shortG.length >= SUGGEST_N) {
-    const wf = walkForward(shortG.map(o => ({ session: sess(o), R: o.R, x: Number(o.row.move_cost) })),
+    const wf = walkForward(shortG.map(o => ({ session: sess(o), R: o.R, x: liveCost(o.row) })),
       { candidates: LEVELS, current: MOVE_COST_BANDS.block, allow: (x, th) => x <= th });
     if (!wf || wf.folds < GATE_FOLDS) waiting.push({ what: 'Gamma move-cost block level', n: wf ? wf.folds : 0, need: GATE_FOLDS, unit: 'sessions' });
     else {
-      const line = `Walk-forward over ${wf.folds} sessions, each scored with the level picked on the sessions before it (${wf.tried} levels tried): `
-        + `${fmtR(wf.R)} (${wf.n} trades) against ${fmtR(wf.Rcur)} (${wf.ncur}) at ${MOVE_COST_BANDS.block}; ahead in ${Math.round(wf.beatShare * 100)}% of session resamples.`;
+      const line = `Measured over the hours each trade was exposed (the live ruler). Walk-forward over ${wf.folds} trading days, each scored with the level picked on the days before it (${wf.tried} levels tried): `
+        + `${fmtTot(wf.R, wf.n, 'trades')} against ${fmtTot(wf.Rcur, wf.ncur, 'trades')} at ${MOVE_COST_BANDS.block}; ahead in ${Math.round(wf.beatShare * 100)}% of session resamples.`;
       if (wf.picked !== MOVE_COST_BANDS.block && wf.R > wf.Rcur && wf.beatShare >= GATE_BOOT_SHARE) out.push({ id: 'gamma', tone: 'change',
         title: wf.picked >= 99 ? 'Drop the gamma move-cost block' : `Move the gamma block from ${MOVE_COST_BANDS.block} to ${wf.picked}`, evidence: line });
       else out.push({ id: 'gamma', tone: 'keep', title: `Keep the gamma block at ${MOVE_COST_BANDS.block}`, evidence: line });
@@ -272,21 +291,6 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
   // A caveat the winner has to be read against: `implied` puts implied on both sides
   // and is biased toward reading ~1 whatever the market does; it is also the greek
   // consistency (gammaCheck.js), which mostly reads TWS's theta convention.
-  const FULL_SESSION_TO_BELL = 6.5;
-  const rulerOf = {
-    atr: r => Number(r.move_cost),
-    horizon: r => {
-      const h = Number((r.inputs || {}).hoursToBell ?? (r.inputs || {}).hours);
-      const mc = Number(r.move_cost);
-      return (Number.isFinite(h) && h > 0 && Number.isFinite(mc))
-        ? mc * Math.min(1, h / FULL_SESSION_TO_BELL) : null;
-    },
-    implied: r => {
-      const i = r.inputs || {};
-      const g = Math.abs(Number(i.gamma)), th = Math.abs(Number(i.theta)), sd = Number(i.sdLeft);
-      return (g > 0 && th > 0 && sd > 0) ? 0.5 * g * sd * sd / th : null;
-    },
-  };
   const rulerRuns = [];
   let rulerFolds = 0;
   for (const [name, f] of Object.entries(rulerOf)) {
@@ -297,26 +301,29 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
     if (wf && wf.folds >= GATE_FOLDS) rulerRuns.push({ name, n: list.length, wf });
     else rulerFolds = Math.max(rulerFolds, wf ? wf.folds : 0);
   }
-  if (rulerRuns.length >= 2) {
+  const liveRun = rulerRuns.find(x => x.name === GAMMA_RULER_LIVE);
+  if (rulerRuns.length >= 2 && liveRun) {
+    // Judged against the ruler the block uses today (hours exposed, since PR #27).
     const best = rulerRuns.reduce((a, b) => (b.wf.R > a.wf.R ? b : a));
-    const atrRun = rulerRuns.find(x => x.name === 'atr');
-    const line = x => `${x.name} at ${x.wf.picked}: ${fmtR(x.wf.R)} over ${x.wf.n}`;
+    const RULER_NAME = { atr: "a full day's ATR", horizon: 'the hours the trade is exposed', implied: "the market's remaining-session move" };
+    const line = x => `${x.name}${x.name === GAMMA_RULER_LIVE ? ' (live)' : ''} at ${x.wf.picked}: ${fmtTot(x.wf.R, x.wf.n, 'trades')}`;
     // Paired by session: the same days scored on each ruler's walk-forward pick.
     const pairedShare = (a, b) => {
       const m = new Map(b.wf.perSession.map(f => [f.session, f.R]));
       return bootShare(a.wf.perSession.filter(f => m.has(f.session)).map(f => f.R - m.get(f.session)));
     };
-    const share = best.name !== 'atr' && atrRun ? pairedShare(best, atrRun) : 0;
-    const head = `Walk-forward over the sessions after the first ${GATE_MIN_TRAIN}: ${rulerRuns.map(line).join('; ')}.`;
-    if (best.name !== 'atr' && atrRun && best.wf.R > atrRun.wf.R + 1e-9 && share >= GATE_BOOT_SHARE) {
+    const share = best !== liveRun ? pairedShare(best, liveRun) : 0;
+    const days = liveRun.wf.folds;
+    const head = `Walk-forward over ${days} trading days after the first ${GATE_MIN_TRAIN}: ${rulerRuns.map(line).join('; ')}.${days < THIN_DAYS ? ` Only ${days} trading days — read with care.` : ''}`;
+    if (best !== liveRun && best.wf.R > liveRun.wf.R + 1e-9 && share >= GATE_BOOT_SHARE) {
       out.push({ id: 'gamma-ruler', tone: 'change',
-        title: `Measure gamma cost against the ${best.name === 'horizon' ? 'hours the trade is actually exposed' : "market's remaining-session move"}, not a full day's ATR`,
-        evidence: `${head} Ahead of atr in ${Math.round(share * 100)}% of session resamples. `
+        title: best.name === 'atr' ? "Go back to measuring gamma cost against a full day's ATR" : `Measure gamma cost against ${RULER_NAME[best.name]}, not the hours exposed`,
+        evidence: `${head} Ahead of the live ruler in ${Math.round(share * 100)}% of session resamples. `
           + (best.name === 'implied'
             ? 'Read with care: this ruler puts implied on both sides of the ratio, so it may be winning by saying less.'
-            : 'Same measure, scaled to the window the position is open for.') });
-    } else out.push({ id: 'gamma-ruler', tone: 'keep', title: "Keep measuring gamma cost against ATR",
-      evidence: `No other ruler beat it out of sample in 95% of session resamples. ${head}` });
+            : 'Same measure over the full day, overnight gaps included.') });
+    } else out.push({ id: 'gamma-ruler', tone: 'keep', title: 'Keep measuring gamma cost over the hours the trade is exposed',
+      evidence: `No other ruler beat the live one in 95% of session resamples. ${head}` });
   } else waiting.push(shortG.length >= SUGGEST_N
     ? { what: 'Which ruler the gamma block uses', n: rulerFolds, need: GATE_FOLDS, unit: 'sessions' }
     : { what: 'Which ruler the gamma block uses', n: shortG.length });
@@ -328,11 +335,20 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
   // priced tickets that record inputs.setupScore. The engine's floor reads it too.
   const scored = settled.filter(o => Number.isFinite(setupScoreOf(o.row)));
   if (scored.length >= SUGGEST_N) {
-    const t = thresholdTest(scored, { candidates: [0, 40, 50, 55, 60, 65, 70, 75, 80], current: 0,
+    // Judged against the live floor (EDGE_PASS_BELOW, since PR #27/#28), with "no floor" beside it.
+    const t = thresholdTest(scored, { candidates: [0, 40, 50, 55, 60, 65, 70, 75, 80], current: EDGE_PASS_BELOW,
       allow: (r, th) => setupScoreOf(r) >= th });
-    if (t && t.best > 0 && t.test.best.R > t.test.current.R) out.push({ id: 'edge', tone: 'change',
-      title: `Pass on setups scoring under ${t.best} (setup score, before pricing)`,
-      evidence: `On the latest third, setups at ${t.best}+ made ${fmtR(t.test.best.R)} total (${t.test.best.n}) against ${fmtR(t.test.current.R)} for all of them (${t.test.current.n}).` });
+    if (t) {
+      const T = t.test;
+      const ev = `Latest third: ${T.all.n} setups over ${T.days} trading days. `
+        + `At ${EDGE_PASS_BELOW}+ (live) ${fmtTot(T.current.R, T.current.n, 'setups')}; `
+        + (t.best !== EDGE_PASS_BELOW ? `at ${t.best === 0 ? 'any score' : t.best + '+'} ${fmtTot(T.best.R, T.best.n, 'setups')}; ` : '')
+        + `all of them ${fmtTot(T.all.R, T.all.n, 'setups')}.${T.days < THIN_DAYS ? ` Only ${T.days} trading days — read with care.` : ''}`;
+      if (t.best !== EDGE_PASS_BELOW && T.best.R > T.current.R) out.push({ id: 'edge', tone: 'change',
+        title: t.best === 0 ? `Drop the setup-score floor of ${EDGE_PASS_BELOW}` : `Move the setup-score floor from ${EDGE_PASS_BELOW} to ${t.best}`, evidence: ev });
+      else out.push({ id: 'edge', tone: 'keep', title: `Keep passing on setups scoring under ${EDGE_PASS_BELOW}`,
+        evidence: `No other floor beat it out of sample. ${ev}` });
+    }
   } else waiting.push({ what: 'Minimum setup score', n: scored.length });
 
   // 3b. Edge score weighting: setup vs sizing, and which sizing parts (Dec 2026).

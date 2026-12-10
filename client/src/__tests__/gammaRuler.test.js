@@ -37,7 +37,9 @@ describe('gamma ruler', () => {
     expect(r.waiting.map(w => w.what)).toContain('Which ruler the gamma block uses');
   });
 
-  it('prefers the horizon ruler when the hours explain the outcomes and ATR does not', () => {
+  // Since PR #27 the block measures over the hours exposed (GAMMA_RULER_LIVE), so the
+  // card judges every ruler against that one (Dec 2026, suggestions-card-detail).
+  it('keeps the live hours-exposed ruler when the hours explain the outcomes and ATR does not', () => {
     // Every ticket reads 3.0 on ATR, so ATR cannot separate anything. The ones that
     // were only open a short while won; scaled by hours they fall under 2.0.
     const rows = Array.from({ length: 60 }, (_, i) => i % 2 === 0
@@ -45,12 +47,27 @@ describe('gamma ruler', () => {
       : tick({ moveCost: 3.0, hours: 6.5, pnl: -200 }));  // scaled 3.00 — losers
     const s = suggestions(rows).suggestions.find(x => x.id === 'gamma-ruler');
     expect(s).toBeTruthy();
-    expect(s.tone).toBe('change');
-    expect(s.title).toMatch(/hours the trade is actually exposed/);
-    expect(s.evidence).toMatch(/latest third|atr at|horizon at/);
+    expect(s.tone).toBe('keep');
+    expect(s.title).toBe('Keep measuring gamma cost over the hours the trade is exposed');
+    expect(s.evidence).toMatch(/horizon \(live\) at/);
+    expect(s.evidence).toMatch(/trading days/);
+    expect(s.evidence).toMatch(/each\)/);
   });
 
-  it('keeps ATR when no other ruler separates the outcomes any better', () => {
+  it('proposes going back to ATR only when the full day separates outcomes and the hours do not', () => {
+    // Winners read 1.0 on ATR, losers 5.0; but the losers were open an hour, so
+    // scaled by hours they read 0.77, under the winners' 1.0.
+    const rows = Array.from({ length: 60 }, (_, i) => i % 2 === 0
+      ? tick({ moveCost: 1.0, hours: 6.5, pnl: 200 })
+      : tick({ moveCost: 5.0, hours: 1.0, pnl: -200 }));
+    const s = suggestions(rows).suggestions.find(x => x.id === 'gamma-ruler');
+    expect(s).toBeTruthy();
+    expect(s.tone).toBe('change');
+    expect(s.title).toMatch(/Go back to measuring gamma cost against a full day's ATR/);
+    expect(s.evidence).toMatch(/Ahead of the live ruler/);
+  });
+
+  it('keeps the live ruler when no other ruler separates the outcomes any better', () => {
     const rows = Array.from({ length: 60 }, (_, i) => i % 2 === 0
       ? tick({ moveCost: 1.0, hours: 6.5, pnl: 200 })
       : tick({ moveCost: 5.0, hours: 6.5, pnl: -200 }));

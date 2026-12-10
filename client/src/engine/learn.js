@@ -24,6 +24,7 @@
 import { valueAtExpiry, closeOn } from './shadow.js';
 import { barTimeET, value0, commissionPerCt } from './managed.js';
 import { maxLossPerCt, wilson, meanCI, MIN_N, SOLID_N } from './calibration.js';
+import { isCashSettled0 } from './data.js';
 
 export const LEARN_VERSION = 1;
 export const ANCHORS = ['½ VIX1D', 'IVX', 'VIX1D'];
@@ -244,48 +245,94 @@ export function exitTable(rows) {
     .sort((a, b) => b.hold.n - a.hold.n);
 }
 
+// ── What the engine does today, per grid look (Dec 2026) ──
+// The grid proposals are judged against the LIVE rule, not a fixed default. Since the
+// accepted "learn-grid-put" (PR #27) bull puts sit at the VIX1D EM and hold to expiry
+// on cash-settled indices; elsewhere, and for bear calls at the IVX EM, the exit is
+// the distance target (calc0dte.js): 50% when the short is over 1.4 IVX EMs out,
+// else 25%. Without a VIX1D the bull put falls back to the IVX EM.
+const distTarget = (g, ivx) => (g && ivx && ivx.dist > 0 && g.dist / ivx.dist > 1.4 ? 't50' : 't25');
+export function liveGridRule(side, r) {
+  const grid = (r.learn && r.learn.grid) || [];
+  const cellOf = a => grid.find(x => x.side === side && x.anchor === a);
+  const ivx = cellOf('IVX');
+  if (side === 'put' && cellOf('VIX1D')) return ['VIX1D', isCashSettled0(r.underlying) ? 'hold' : distTarget(cellOf('VIX1D'), ivx)];
+  return ['IVX', distTarget(ivx, ivx)];
+}
+export const LIVE_GRID_TEXT = {
+  put: 'VIX1D EM; hold on cash-settled indices, else close at 25% (50% when far out)',
+  call: 'IVX EM, close at 25%',
+};
+/** The exit the engine gave a verdict (inputs.exitTarget), as a learn exit. */
+export function liveExitOf(r) {
+  const et = (r.inputs || {}).exitTarget;
+  if (et && et.hold) return 'hold';
+  return et && Number(et.target) === 50 ? 't50' : 't25';
+}
+
+const fmtR = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'R';
+/** "+1.22R over 45 looks (+0.03R each)". */
+export const fmtTot = (R, n, unit) => `${fmtR(R)} over ${n} ${unit}${n ? ` (${fmtR(R / n)} each)` : ''}`;
+const daysOf = list => new Set(list.map(r => String(r.session_date))).size;
+export const THIN_DAYS = 10;
+const thin = d => (d < THIN_DAYS ? ` Only ${d} trading day${d === 1 ? '' : 's'} in the test — read with care.` : '');
+
 /**
  * Out-of-sample proposals for the suggestions card, same discipline as suggest.js:
- * chosen on the earlier two-thirds (by date), proven on the latest third against the
- * current default. Nothing below `minN`.
+ * chosen on the earlier two-thirds (by date), proven on the latest third against what
+ * the engine does today. Nothing below `minN`.
  */
 export function learnSuggestions(rows, { minN = 30 } = {}) {
   const out = [], waiting = [];
-  const fmtR = v => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'R';
   const split = list => { const c = Math.floor(list.length * 2 / 3); return [list.slice(0, c), list.slice(c)]; };
   const sumR = (list, f) => list.reduce((a, x) => a + f(x), 0);
 
-  // A. Exit for 0DTE credit spreads, on the verdicts' own legs.
+  // A. Exit for 0DTE credit spreads, on the verdicts' own legs, against the exit the
+  // engine gave each one.
   const cs = (rows || []).filter(r => r.learn && r.learn.exits && /Bull put|Bear call/i.test(String(r.strategy || '')))
     .map(r => ({ r, risk: maxLossPerCt(Array.isArray(r.legs) ? r.legs : [], Number(r.entry_net)) }))
     .filter(x => x.risk > 0).sort((a, b) => ord(a.r).localeCompare(ord(b.r)));
   if (cs.length >= minN) {
     const [tr, te] = split(cs);
     const R = (x, e) => x.r.learn.exits[e].pnl / x.risk;
+    const allT25 = te.every(x => liveExitOf(x.r) === 't25');
+    const curName = allT25 ? 'closing at 25%' : 'the exit the engine gave each one';
     const best = EXITS.reduce((b, e) => (sumR(tr, x => R(x, e)) > sumR(tr, x => R(x, b)) ? e : b), 't25');
-    const tb = sumR(te, x => R(x, best)), tc = sumR(te, x => R(x, 't25'));
-    if (best !== 't25' && tb > tc) out.push({ id: 'learn-exit', tone: 'change', title: `0DTE credit spreads: ${EXIT_LABEL[best].toLowerCase()} instead of closing at 25%`,
-      evidence: `Chosen on the earlier ${tr.length} credit-spread verdicts, checked on the latest ${te.length}: ${fmtR(tb)} total against ${fmtR(tc)} closing at 25%.` });
-    else out.push({ id: 'learn-exit', tone: 'keep', title: 'Keep closing 0DTE credit spreads at 25% near the money',
-      evidence: `No other exit beat it on the latest ${te.length} of ${cs.length} credit-spread verdicts.` });
+    const tb = sumR(te, x => R(x, best)), tc = sumR(te, x => R(x, liveExitOf(x.r)));
+    const same = te.every(x => liveExitOf(x.r) === best);
+    const d = daysOf(te.map(x => x.r));
+    const ev = `Chosen on the earlier ${tr.length} credit-spread verdicts, checked on the latest ${te.length} (${d} trading days): `
+      + `${EXIT_LABEL[best].toLowerCase()} ${fmtTot(tb, te.length, 'verdicts')} against ${curName} ${fmtTot(tc, te.length, 'verdicts')}.${thin(d)}`;
+    if (!same && tb > tc) out.push({ id: 'learn-exit', tone: 'change', title: `0DTE credit spreads: ${EXIT_LABEL[best].toLowerCase()} instead of ${curName}`, evidence: ev });
+    else out.push({ id: 'learn-exit', tone: 'keep', title: allT25 ? 'Keep closing 0DTE credit spreads at 25% near the money' : "Keep the engine's exit rule for 0DTE credit spreads",
+      evidence: `No other exit beat it on the latest ${te.length} of ${cs.length} credit-spread verdicts (${d} trading days). ${ev}` });
   } else waiting.push({ what: 'Exit for 0DTE credit spreads', n: cs.length });
 
-  // B. Where to put the short — the counterfactual grid, put side and call side.
+  // B. Where to put the short — the counterfactual grid, put side and call side. A
+  // "look" is one underlying on one day, so the same day counts once per underlying.
   const sess = gridSessions(rows);
   if (sess.length >= minN) {
     const [tr, te] = split(sess);
+    const dTr = daysOf(tr), dTe = daysOf(te), uTe = new Set(te.map(r => r.underlying)).size;
+    const shareSettled = te.filter(r => !isCashSettled0(r.underlying)).length;
     for (const side of ['put', 'call']) {
       const R = (r, a, e) => { const g = r.learn.grid.find(x => x.side === side && x.anchor === a); return g && g.risk > 0 ? g[e] / g.risk : 0; };
       const combos = ANCHORS.flatMap(a => EXITS.map(e => [a, e]));
-      const best = combos.reduce((b, c) => (sumR(tr, r => R(r, ...c)) > sumR(tr, r => R(r, ...b)) ? c : b), ['IVX', 't25']);
-      const tb = sumR(te, r => R(r, ...best)), tc = sumR(te, r => R(r, 'IVX', 't25'));
+      const liveR = r => R(r, ...liveGridRule(side, r));
+      const best = combos.reduce((b, c) => (sumR(tr, r => R(r, ...c)) > sumR(tr, r => R(r, ...b)) ? c : b), liveGridRule(side, tr[0] || te[0]));
+      const tb = sumR(te, r => R(r, ...best)), tc = sumR(te, liveR);
+      const same = te.every(r => { const l = liveGridRule(side, r); return l[0] === best[0] && l[1] === best[1]; });
       const name = side === 'put' ? 'bull put' : 'bear call';
-      if ((best[0] !== 'IVX' || best[1] !== 't25') && tb > tc) out.push({ id: 'learn-grid-' + side, tone: 'change',
-        title: `0DTE ${name} spreads: short at the ${best[0]} EM, ${EXIT_LABEL[best[1]].toLowerCase()}`,
-        evidence: `Picked from 9 combinations on the earlier ${tr.length} sessions; on the latest ${te.length} it made ${fmtR(tb)} against ${fmtR(tc)} for the current default (IVX EM, close at 25%). Modelled marks on the real path.` });
-      else out.push({ id: 'learn-grid-' + side, tone: 'keep', title: `Keep 0DTE ${name} spreads at the IVX EM`,
-        evidence: `Across ${sess.length} sessions no other anchor and exit beat it on the latest third.` });
+      const ev = `Picked from 9 combinations on the earlier ${tr.length} looks (${dTr} trading days); on the latest ${te.length} looks `
+        + `(${dTe} trading days, ${uTe} underlyings) it made ${fmtTot(tb, te.length, 'looks')} against ${fmtTot(tc, te.length, 'looks')} for the live rule (${LIVE_GRID_TEXT[side]}). `
+        + `Modelled marks on the real path.${thin(dTe)}`
+        + (best[1] === 'hold' && shareSettled ? ` ${shareSettled} of the ${te.length} looks settle in shares (ETFs, single stocks): the engine holds to expiry on cash-settled indices only.` : '');
+      if (!same && tb > tc) out.push({ id: 'learn-grid-' + side, tone: 'change',
+        title: `0DTE ${name} spreads: short at the ${best[0]} EM, ${EXIT_LABEL[best[1]].toLowerCase()}`, evidence: ev });
+      else out.push({ id: 'learn-grid-' + side, tone: 'keep',
+        title: side === 'put' ? 'Keep 0DTE bull put spreads at the VIX1D EM' : 'Keep 0DTE bear call spreads at the IVX EM',
+        evidence: `No other anchor and exit beat the live rule on the latest third. ${ev}` });
     }
-  } else waiting.push({ what: 'Credit-spread strike distance (sessions)', n: sess.length });
+  } else waiting.push({ what: 'Credit-spread strike distance (looks: one underlying, one day)', n: sess.length });
   return { suggestions: out, waiting };
 }

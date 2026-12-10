@@ -397,13 +397,23 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
   }
   const btn = (on, tone) => `px-2.5 py-1 rounded-full text-[12px] border ${on ? 'border-transparent text-white' : 'border-bg-border text-text-muted hover:text-text'}`
     + (on ? (tone === 'accept' ? ' bg-green' : tone === 'decline' ? ' bg-red' : ' bg-accent') : '');
-  const Row = ({ s, d, done }) => (
+  const Row = ({ s, d, done, prior }) => (
     <div className="py-2 flex flex-wrap items-start gap-x-4 gap-y-2" style={{ borderTop: '1px solid var(--c-21262d)' }} data-testid="suggestion" data-id={s.id}>
       <div style={{ flex: '1 1 420px', minWidth: 0 }}>
         <span className={s.tone === 'change' ? 'loss font-semibold' : 'win font-semibold'}>{s.tone === 'change' ? 'Change · ' : 'Keep · '}</span>
         <b>{s.title}</b>
         <div className="text-xs text-text-muted mt-0.5">{s.evidence}</div>
-        {d && d.decision === 'accepted' && (
+        {prior && (
+          <div className="text-xs mt-1" style={{ color: 'var(--c-d29922)' }} data-testid="suggestion-replaces">
+            Would replace what you accepted {fmtDay(prior.at)} and had built{prior.builtIn ? ` in ${prior.builtIn}` : ''}: “{prior.title}”
+          </div>
+        )}
+        {d && d.confirms && (
+          <div className="text-xs mt-1" style={{ color: 'var(--c-3fb950)' }} data-testid="suggestion-status">
+            Live since {fmtDay(d.builtAt || d.at)}{d.builtIn ? ` (${d.builtIn})` : ''}: “{d.title}” · the latest verdicts still back it, nothing to decide
+          </div>
+        )}
+        {d && !d.confirms && d.decision === 'accepted' && (
           <div className="text-xs mt-1" style={{ color: 'var(--c-3fb950)' }} data-testid="suggestion-status">
             {d.built
               ? <>Built {fmtDay(d.builtAt || d.at)}{d.builtIn ? ` (${d.builtIn})` : ''} · live in the engine</>
@@ -427,7 +437,7 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
     </div>
   );
   const later = placed.waiting.length + placed.declined.length;
-  const queued = placed.accepted.filter(x => x.s.tone === 'change' && !(x.d && x.d.built)).length;
+  const queued = placed.accepted.filter(x => x.s.tone === 'change' && !(x.d && (x.d.built || x.d.confirms))).length;
   return (
     <div data-testid="suggestions" className="mb-4 rounded-lg border border-bg-border p-3" style={{ background: 'var(--c-0d1117)' }}>
       <div className="font-semibold text-sm mb-1">Suggested changes</div>
@@ -435,9 +445,12 @@ export function SuggestionsCard({ sg, load = () => api.getConfig(), save = (k, v
         Proposed from settled verdicts and checked out of sample. <b>Accept</b> queues a change for Claude to build, test and deploy;
         nothing in the engine changes until then. <b>Decline</b> hides it until the proposal changes. <b>Wait</b> asks again in {WAIT_DAYS} days or after {WAIT_MORE} more settled verdicts.
       </div>
+      <div className="text-text-faint text-xs mb-2" data-testid="suggestions-legend">
+        Each is judged against what the engine does today. R = profit or loss ÷ the trade’s max loss (−1R is a full loss). A look = one underlying on one day, so one day with five underlyings counts five times.
+      </div>
       {err && <div className="text-xs mb-2" style={{ color: 'var(--c-f85149)' }}>{err}</div>}
       {dec == null ? <div className="text-xs text-text-muted">Loading…</div> : (<>
-        {placed.open.map(x => <Row key={keyOf(x.s)} s={x.s} d={x.d} />)}
+        {placed.open.map(x => <Row key={keyOf(x.s)} s={x.s} d={x.d} prior={x.prior} />)}
         {!placed.open.length && sg.suggestions.length > 0 && <div className="text-xs text-text-muted py-1.5" style={{ borderTop: '1px solid var(--c-21262d)' }}>Nothing waiting on you.</div>}
         {!sg.suggestions.length && !placed.accepted.length && <div className="text-xs text-text-muted">None yet — {sg.settled} verdicts settled.</div>}
         {placed.accepted.length > 0 && (
