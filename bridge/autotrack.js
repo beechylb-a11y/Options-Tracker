@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { DEFAULT_SLOTS, parseSlots, etNow, dueSlots, marketState, missedReason, scanNames, pickAccount, rowsToMark, contractsOf, chunk, tapeBand,
+import { DEFAULT_SLOTS, parseSlots, etNow, dueSlots, marketState, missedReason, scanNames, pickAccount, rowsToMark, contractsOf, chunk, tapeBand, is45Mark,
   OPEN_MIN, BELL_MIN, TAPE_EVERY_MIN, withDeadline, TICK_DEADLINE_MS } from './autotrack/plan.js';
 import { createStore } from './autotrack/store.js';
 import { appendTape } from './autotrack/tape.js';
@@ -52,7 +52,9 @@ const { fetchScanData, computeScan, newScanCache } = await import('../client/src
 const { recordScanResults, quotesFor } = await import('../client/src/utils/scanRecord.js');
 const { tradingSession } = await import('../client/src/engine/session.js');
 const { comboFromQuotes, quoteKey, SCAN_SOURCE } = await import('../client/src/engine/scanShadow.js');
-const { initTrack, stepTrack, finishTrack } = await import('../client/src/engine/realMarks.js');
+const { initTrack, stepTrack, finishTrack, etStamp } = await import('../client/src/engine/realMarks.js');
+const { holdCandidates, initHold, stepHold, holdOutcome, holdDone } = await import('../client/src/engine/holdShadow.js');
+const { closeByFor } = await import('../client/src/utils/expiryTimeline.js');
 const { engineCommit, rulesHash } = await import('../client/engineVersion.mjs');
 const ENGINE = { commit: engineCommit(process.env, REPO), rules: rulesHash(path.join(REPO, 'client', 'src', 'engine')) };
 
@@ -174,8 +176,9 @@ async function tick(now = new Date()) {
       return;
     }
     const rows = rowsToMark(await store.trackable(et.ymd), et);
+    const holds = is45Mark(et.min) ? await holdsToMark(et) : [];
     const band = et.min % TAPE_EVERY_MIN === 0 ? await bandContracts(et) : [];
-    const contracts = contractsOf(rows);
+    const contracts = contractsOf([...rows, ...holds]);
     const seen = new Set(contracts.map(c => `${c.underlying}|${c.expiry}|${c.strike}|${c.right}`));
     for (const c of band) if (!seen.has(`${c.underlying}|${c.expiry}|${c.strike}|${c.right}`)) contracts.push(c);
     if (!contracts.length) return;
@@ -191,10 +194,11 @@ async function tick(now = new Date()) {
       tracked++;
     }
     run.tracked = tracked;
+    const held = await markHolds(holds, q, now);
     const tape0 = appendTape(TAPE_DIR, '0dte', et, q.quotes.filter(x => x.expiry === et.ymd));
     const tape45 = et.hhmm === '15:45' ? appendTape(TAPE_DIR, '45dte', et, q.quotes.filter(x => x.expiry > et.ymd)) : 0;
     run.ok = true;
-    if (et.min % 15 === 0 || tracked) log(`tick ${et.hhmm}: ${tracked} verdicts marked, quotes ${q.got}/${q.asked}, tape +${tape0 + tape45} rows`);
+    if (et.min % 15 === 0 || tracked) log(`tick ${et.hhmm}: ${tracked} verdicts marked${held ? `, ${held} shadow holds` : ''}, quotes ${q.got}/${q.asked}, tape +${tape0 + tape45} rows`);
   } catch (e) {
     run.error = e.message;
     log(`tick ${et.hhmm} FAILED: ${e.message}`);
@@ -205,6 +209,39 @@ async function tick(now = new Date()) {
       if (run.error || et.min % 15 === 0) await store.logRun(run);
     }
   }
+}
+
+// ── Shadow holds (Dec 2026, engine/holdShadow.js) ──
+// Every 45DTE ticket closed in profit before its close-by keeps being priced on the 30-minute
+// 45DTE marks until it expires, so close-at-target can be compared with letting it run.
+// New ones are picked up from options.decisions on each 45DTE mark; nothing here touches a
+// ticket or an order.
+async function holdsToMark(et) {
+  try {
+    if (!(await store.canHold())) return [];
+    const src = await store.holdSources();
+    const added = await store.insertHolds(holdCandidates(src.decisions, src.closes, closeByFor ? (x => closeByFor({ ...x, engine: '45DTE' })) : (() => null), et.ymd));
+    if (added) log(`shadow holds: +${added} closed 45DTE winners to price on to expiry`);
+    const open = await store.openHolds();
+    // Past expiry with no last mark (the Mac was off that afternoon): close it on what it has.
+    for (const h of open.filter(x => String(x.expiry) < et.ymd)) {
+      const tr = h.track || initHold();
+      await store.saveHold(h.ticket_ref, { ...tr, closedWithoutLastMark: true }, holdOutcome(h, tr, { final: true }), true);
+    }
+    return open.filter(h => String(h.expiry) >= et.ymd);
+  } catch (e) { log(`shadow holds skipped: ${e.message}`); return []; }
+}
+async function markHolds(holds, q, now) {
+  let n = 0;
+  for (const h of holds) {
+    try {
+      const combo = comboFromQuotes(h.legs || [], quotesFor(q.map, h.underlying, String(h.expiry)));
+      const tr = stepHold(h.track || initHold(now), combo, now);
+      await store.saveHold(h.ticket_ref, tr, holdOutcome(h, tr), holdDone(h, tr, etStamp(now)));
+      n++;
+    } catch (e) { log(`shadow hold ${h.ticket_ref}: ${e.message}`); }
+  }
+  return n;
 }
 
 /** After the bell: close every 0DTE track still open (its last mark is the hold), skip those that never got one. */

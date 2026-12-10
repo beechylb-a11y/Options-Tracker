@@ -18,6 +18,7 @@ import { fillQualitySummary } from '../engine/fills';
 import { storyTrades, normStrategy, verdictTrades, verdictConf } from '../utils/tradeStory';
 import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from '../components/StoryViews';
 import AutotrackCard from '../components/AutotrackCard';
+import HoldShadowCard from '../components/HoldShadowCard';
 import HonestyPanel from '../components/HonestyPanel';
 import { takeAnalyticsSection } from '../utils/analyticsJump';
 import { CONFIG_KEY as DECISIONS_KEY, WAIT_DAYS, WAIT_MORE, keyOf, parseDecisions, decide, placeSuggestions } from '../utils/suggestionDecisions';
@@ -133,7 +134,7 @@ export default function Analytics({ authenticated, account, accounts = [] }) {
       {section === 'regime' && <RegimePerformance closed={closed} decisions={decisions} />}
       {section === 'decay' && <DTEAnalysis closed={closed} />}
       {section === 'rolling' && <RollingStats closed={closed} />}
-      {section === 'capture' && <CaptureTracker account={account} />}
+      {section === 'capture' && <><CaptureTracker account={account} /><HoldShadowCard account={account} /></>}
       {section === 'verdicts' && <ShadowVerdicts account={account} />}
       {section === 'fills' && <FillQuality account={account} />}
     </div>

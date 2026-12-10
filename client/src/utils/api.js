@@ -167,6 +167,7 @@ export const api = {
   }),
   recordShadow: (v) => fetchJSON('/api/shadow', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) }),
   getShadow: (account, { unsettled } = {}) => fetchJSON('/api/shadow?' + [account && account !== 'all' ? 'account=' + encodeURIComponent(account) : '', unsettled ? 'unsettled=1' : ''].filter(Boolean).join('&')),
+  getHoldShadows: (account) => fetchJSON('/api/hold-shadows' + (account && account !== 'all' ? '?account=' + encodeURIComponent(account) : '')),
   settleShadow: (items) => fetchJSON('/api/shadow/settle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) }),
   editFill: (fillId, patch) => fetchJSON(`/api/fills/${encodeURIComponent(fillId)}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) }),

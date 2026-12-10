@@ -19,7 +19,7 @@ import {
   getTradeLog, rebuildTradeLog, getOpenPositions, getCloses,
   getFills, getFillsForTicket, appendFill,
   uploadDocument, listDocuments, deleteDocument, getDocumentUrl,
-  getClosesList, upsertShadow, listShadow, settleShadow
+  getClosesList, upsertShadow, listShadow, settleShadow, listHoldShadows
 } from './db.js';
 import { pnlFromFills, commissionRate } from '../client/src/utils/commission.js';
 import { captureStats } from '../client/src/engine/capture.js';
@@ -675,6 +675,10 @@ app.post('/api/shadow', requireAuth, async (req, res) => {
 });
 app.get('/api/shadow', requireAuth, async (req, res) => {
   try { res.json(await listShadow({ account: req.query.account, unsettled: req.query.unsettled === '1', limit: req.query.limit })); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+app.get('/api/hold-shadows', requireAuth, async (req, res) => {
+  try { res.json(await listHoldShadows({ account: req.query.account })); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 app.post('/api/shadow/settle', requireAuth, async (req, res) => {
