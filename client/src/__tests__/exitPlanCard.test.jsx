@@ -114,6 +114,38 @@ describe('ExitPlanCard', () => {
     expect(onStaged).toHaveBeenCalled();
   });
 
+  // Past the 11:00 ET cut-off (Dec 2026): the button becomes an override that stages a
+  // plain DAY entry (still transmit off) and tells the ticket so it can record it.
+  it('past the cut-off offers an override: DAY entry, recorded', async () => {
+    const onOverride = vi.fn();
+    render(<ExitPlanCard {...props} entryTif="CUTOFF" lateEntry onOverride={onOverride} />);
+    expect(screen.queryByTestId('stage-btn')).toBeNull();
+    const b = await waitFor(() => screen.getByTestId('stage-override'));
+    expect(b.textContent).toMatch(/Override · stage anyway/);
+    expect(screen.getByTestId('stage-late').textContent).toMatch(/Past the 11:00 ET entry cut-off/);
+    expect(screen.getByTestId('entry-tif').textContent).toMatch(/override/);
+    fireEvent.click(b);
+    await waitFor(() => expect(screen.getByTestId('stage-ok').textContent).toMatch(/not transmitted/));
+    const body = JSON.parse(global.fetch.mock.calls.find(c => String(c[0]).includes('/api/stage-order'))[1].body);
+    expect(body.entryTif).toBe('DAY');
+    expect(body.override).toBe('late-entry');
+    expect(onOverride).toHaveBeenCalledWith('late-entry');
+  });
+  it('inside the window it is the normal Stage button with the 11:00 cancel', () => {
+    render(<ExitPlanCard {...props} entryTif="CUTOFF" lateEntry={false} />);
+    expect(screen.getByTestId('stage-btn').textContent).toMatch(/Stage in TWS/);
+    expect(screen.queryByTestId('stage-override')).toBeNull();
+    expect(screen.getByTestId('entry-tif').textContent).toMatch(/cancels 11:00 ET/);
+  });
+  it('the bridge stages a DAY entry with no cancel-at, so the override needs no bridge change', () => {
+    const plan = buildStage({ underlying: 'SPX', legs: [{ strike: 6800, right: 'P', qty: -1, expiry: '20261211' }, { strike: 6790, right: 'P', qty: 1, expiry: '20261211' }],
+      lots: 1, side: 'credit', entry: 1.2, targets: [{ qty: 1, price: 0.6 }], tif: 'DAY', entryTif: 'DAY', override: 'late-entry', now: Date.UTC(2026, 11, 11, 16, 20) });
+    expect(plan.error).toBeUndefined();
+    expect(plan.parent.tif).toBe('DAY');
+    expect(plan.cancelAt).toBeNull();
+    expect(plan.parent.transmit).toBe(false);
+  });
+
   it('says why when the ticket cannot be staged', () => {
     render(<ExitPlanCard {...props} stageLegs={null} stageWhyNot="TWS combos here take up to 4 legs — key this one by hand." />);
     expect(screen.queryByTestId('stage-btn')).toBeNull();

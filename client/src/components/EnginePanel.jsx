@@ -42,6 +42,7 @@ import { RATIO_CHOICES, DEFAULT_RATIO_SPEC, ratioChoice, isProtected, ratioShape
 import { alpha, themeVarsCss } from '../utils/theme';
 import CreditSpreadPanel from './CreditSpreadPanel';
 import { nyMinutes } from '../engine/review0';
+import { lateEntry0, lateEntryOverride, blockerOverride, addOverride, overridesLine } from '../engine/overrides';
 
 const OUTLOOKS = ['neutral', 'bullish', 'bearish'];
 // '' = unknown. Only used when IV Front/Back are absent — with both present the
@@ -690,6 +691,9 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
   // The TWS order ref of an entry staged from the exit-plan card (Nov 2026): logged with
   // the trade so its fills map back, and it pre-ticks "Order sent, not filled yet".
   const [stagedRef, setStagedRef] = useState('');
+  // Rules set aside on this ticket (Dec 2026, engine/overrides.js): a late 0DTE entry,
+  // "Log anyway" over a blocker. Kept per strikes, so a new structure starts clean.
+  const [ovr, setOvr] = useState({ key: '', list: [] });
   // The combo quote the bridge read when it staged the order (Nov 2026) — the market
   // the fill is judged against. { mid, spread } ticket-signed, credit +.
   const [stagedQuote, setStagedQuote] = useState(null);
@@ -1703,6 +1707,9 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
   // and later settled against the close, so the gates can be judged by what they
   // stopped. Recorded once the ticket has sat unchanged for 20 s (a verdict looked at,
   // not one passed through while typing); one row per session, strikes and expiry.
+  const ovrKey = `${bag}|${(r.legs || []).map(l => l.strike).join('/')}`;
+  const overrides = ovr.key === ovrKey ? ovr.list : [];
+  const noteOverride = o => setOvr(p => ({ key: ovrKey, list: addOverride(p.key === ovrKey ? p.list : [], o) }));
   function shadowPayload(extra = {}) {
     if (hasBlocker || isTimeSpread || !r.legs || !r.legs.length) return null;
     const legs = shadowLegs(r.legs);
@@ -1773,12 +1780,15 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
     // The five sizing parts and the setup score, so other weightings can be tested.
     v.inputs.edgeParts = edgeParts(r);
     v.inputs.confidence = r.tradeConfidence != null ? { score: r.tradeConfidence, tier: r.confidenceTier || null, basis: 'ticket' } : null;
+    // Overrides (Dec 2026): settled with the verdict, so each one is judged by the close.
+    const ov = extra.overrides || overrides;
+    v.inputs.overrides = ov.length ? ov : null;
     v.sig = shadowSig({ sessionDate: v.sessionDate, engine: v.engine, underlying: v.underlying, strategy, legs, expiry, account: v.account });
     return v;
   }
   const shadowRef = useRef({ key: null, timer: null });
   const shadowNow = shadowPayload();
-  const shadowKey = shadowNow ? JSON.stringify([shadowNow.sig, shadowNow.category, shadowNow.verdict, shadowNow.entryNet, shadowNow.ev]) : null;
+  const shadowKey = shadowNow ? JSON.stringify([shadowNow.sig, shadowNow.category, shadowNow.verdict, shadowNow.entryNet, shadowNow.ev, overrides.length]) : null;
   // What the verdict record is doing, so the ticket can say so. Three tickets were
   // left open on 12 Oct expecting to be recorded, none were, and the app gave no way
   // to find out why — the auto-capture below swallowed every error and a ticket that
@@ -3479,6 +3489,12 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
     // One timestamp for the row AND the saved exit plan — it is the key the Sell
     // ticket looks the plan up by.
     const logTs = new Date().toISOString();
+    // Overrides at log time: a 0DTE logged past the 11:00 cut-off is a late entry even
+    // when it was keyed in TWS by hand, and "Log anyway" sets the blockers aside.
+    let ovList = overrides;
+    if (is0 && lateEntry0(nyMinutes())) ovList = addOverride(ovList, lateEntryOverride(nyMinutes(), 'logged'));
+    if (!logGate.ok && logGate.anyway) ovList = addOverride(ovList, blockerOverride(blockers));
+    if (ovList !== overrides) setOvr({ key: ovrKey, list: ovList });
     const ncdNow = fv(inp, 'netCreditDebit');
     const ncdSigned = signedNet(inp.netCreditDebit, cashType);
     const planPos = normalisePosition({ qty: r.contracts, qtyOpen: r.contracts, entryPrice: isFinite(ncdSigned) ? ncdSigned : ncdNow,
@@ -3514,7 +3530,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
     const ivxLine = is0 && r.ivxEM > 0
       ? `IVX at entry: ±${r.ivxEM.toFixed(2)}${r.emIsStraddle ? ` · 16Δ ≈ ±${(r.ivxEM / 0.85 * 1.2533).toFixed(2)} (straddle)` : ' (estimated from VIX1D)'} · ${(() => { const m = nyMinutes(); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')} ET`; })()}\n`
       : '';
-    const fullNotes = expiriesLine + legsLine + legIvsLine + ivxLine + versionLine() + '\n' + engineSummary + planBlock
+    const fullNotes = expiriesLine + legsLine + legIvsLine + ivxLine + overridesLine(ovList) + versionLine() + '\n' + engineSummary + planBlock
       + '\n\n--- My notes ---\n'
       + (logNote.trim() || '(none)');
     setLogNoteOpen(false);
@@ -3610,7 +3626,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
         // you the trade you just logged — but it is no longer silent: the ticket says
         // so, and Save for review will write it on a second attempt.
         try {
-          const sv = shadowPayload({ logged: true, decisionTs: logTs });
+          const sv = shadowPayload({ logged: true, decisionTs: logTs, overrides: ovList });
           if (sv && api.recordShadow) api.recordShadow(sv)
             .then(() => setShadowSave({ state: 'saved', at: Date.now(), msg: 'recorded as taken' }))
             .catch(err => setShadowSave({ state: 'error', at: Date.now(), msg: err.message || 'the server did not accept it' }));
@@ -4121,6 +4137,8 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
                 strategy: String(effectiveStrat || '').replace(/\s*-\s*Normal\b/i, ''),
                 expiryLabel: fmtYmd(is0 ? todayYmd : ((r.legs || []).map(l => legExpiryOf(l)).filter(Boolean).sort()[0] || '')) }}
               stageLegs={stageInfo.legs || null} stageWhyNot={stageInfo.why} orderRef={stageInfo.ref}
+              lateEntry={is0 && lateEntry0(nyMinutes())}
+              onOverride={() => noteOverride(lateEntryOverride(nyMinutes(), 'staged'))}
               onStaged={j => { setStagedRef(stageInfo.ref); setWorkingOrder(true); setStagedQuote(j && j.midAtSend != null ? { mid: j.midAtSend, spread: j.spreadAtSend } : null); }}
               editor={(parseFloat(is0?i0.netCreditDebit:i45.netCreditDebit) || 0) !== 0 ? (
                 <ProfitTaker variant="card" ncd={signedNet(ticketNet, cashType)} win={parseFloat(is0?i0.win:i45.win) || 0}
