@@ -123,12 +123,13 @@ describe('ExitPlanCard', () => {
     const b = await waitFor(() => screen.getByTestId('stage-override'));
     expect(b.textContent).toMatch(/Override · stage anyway/);
     expect(screen.getByTestId('stage-late').textContent).toMatch(/Past the 11:00 ET entry cut-off/);
-    expect(screen.getByTestId('entry-tif').textContent).toMatch(/override/);
+    expect(screen.getByTestId('entry-tif').textContent).toMatch(/override, cancels 15 min after staging/);
     fireEvent.click(b);
     await waitFor(() => expect(screen.getByTestId('stage-ok').textContent).toMatch(/not transmitted/));
     const body = JSON.parse(global.fetch.mock.calls.find(c => String(c[0]).includes('/api/stage-order'))[1].body);
     expect(body.entryTif).toBe('DAY');
     expect(body.override).toBe('late-entry');
+    expect(body.cancelAfterMin).toBe(15);
     expect(onOverride).toHaveBeenCalledWith('late-entry');
   });
   it('inside the window it is the normal Stage button with the 11:00 cancel', () => {
@@ -137,13 +138,21 @@ describe('ExitPlanCard', () => {
     expect(screen.queryByTestId('stage-override')).toBeNull();
     expect(screen.getByTestId('entry-tif').textContent).toMatch(/cancels 11:00 ET/);
   });
-  it('the bridge stages a DAY entry with no cancel-at, so the override needs no bridge change', () => {
-    const plan = buildStage({ underlying: 'SPX', legs: [{ strike: 6800, right: 'P', qty: -1, expiry: '20261211' }, { strike: 6790, right: 'P', qty: 1, expiry: '20261211' }],
-      lots: 1, side: 'credit', entry: 1.2, targets: [{ qty: 1, price: 0.6 }], tif: 'DAY', entryTif: 'DAY', override: 'late-entry', now: Date.UTC(2026, 11, 11, 16, 20) });
+  it('the bridge cancels an override entry 15 minutes after staging', () => {
+    const now = Date.UTC(2026, 11, 11, 16, 20);          // 11:20 New York
+    const legs = [{ strike: 6800, right: 'P', qty: -1, expiry: '20261211' }, { strike: 6790, right: 'P', qty: 1, expiry: '20261211' }];
+    const plan = buildStage({ underlying: 'SPX', legs, lots: 1, side: 'credit', entry: 1.2, targets: [{ qty: 1, price: 0.6 }],
+      tif: 'DAY', entryTif: 'DAY', override: 'late-entry', cancelAfterMin: 15, now });
     expect(plan.error).toBeUndefined();
     expect(plan.parent.tif).toBe('DAY');
-    expect(plan.cancelAt).toBeNull();
     expect(plan.parent.transmit).toBe(false);
+    expect(plan.cancelAt).toBe(now + 15 * 60000);
+    expect(plan.entryTif).toBe('DAY · cancels 11:35 ET if unfilled (15 min)');
+    // without it a DAY entry has no cancel; the 11:00 cut-off wins when it is sooner
+    expect(buildStage({ underlying: 'SPX', legs, lots: 1, side: 'credit', entry: 1.2, targets: [], entryTif: 'DAY', now }).cancelAt).toBeNull();
+    const early = Date.UTC(2026, 11, 11, 15, 50);         // 10:50: cut-off 11:00 is before 11:05
+    expect(buildStage({ underlying: 'SPX', legs, lots: 1, side: 'credit', entry: 1.2, targets: [], entryTif: 'CUTOFF', cancelAfterMin: 15, now: early }).cancelAt)
+      .toBe(Date.UTC(2026, 11, 11, 16, 0));
   });
 
   it('says why when the ticket cannot be staged', () => {
