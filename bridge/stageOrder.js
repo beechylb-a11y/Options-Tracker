@@ -79,6 +79,8 @@ const round2 = x => Math.round(x * 100) / 100;
  * @param p.entry       price per share, positive (0.66)
  * @param p.targets     [{ qty, price }] — price per share, positive (0.50 to buy back a credit)
  * @param p.tif         'DAY' | 'GTC' for the targets (0DTE → DAY)
+ * @param p.cancelAfterMin  1–120: also cancel the entry if unfilled this many minutes after staging
+ *                      (the 0DTE late-entry override sends 15). The earlier of this and the cut-off wins.
  * @param p.entryTif    'CUTOFF' (or 'GTD') | 'GTC' | 'DAY' for the entry. CUTOFF stages a DAY order
  *                      and returns cancelAt (11:00 ET) for the bridge to cancel it if unfilled —
  *                      TWS rejects GTD on inter-exchange combos. 45DTE → GTC. Left out: DAY.
@@ -139,6 +141,21 @@ export function buildStage(p) {
     const [hh, mm] = GTD_CUTOFF_ET.split(':').map(Number);
     cancelAt = nyToUtcMs(g.ymd, hh, mm);
     entryTif = { tif: 'DAY' }; entryLabel = `DAY · cancels ${GTD_CUTOFF_ET} ET if unfilled`;
+  }
+  // A short life (Dec 2026): the past-cut-off override sends cancelAfterMin 15, so a
+  // late entry is pulled if it hasn't filled 15 minutes after staging — 10 Dec's SPY
+  // and IWM entries, keyed by hand after 11:00, rested unwatched and filled 26 and
+  // 103 minutes later. Same cancel path as the cut-off (orderWatch); 1–120 minutes.
+  const after = Number(p.cancelAfterMin);
+  if (Number.isFinite(after) && after >= 1 && after <= 120) {
+    const nowMs = p.now != null ? Number(p.now) : Date.now();
+    const at = nowMs + Math.round(after) * 60000;
+    if (!cancelAt || at < cancelAt) {
+      cancelAt = at;
+      const q = nyParts(at), pad2 = n => String(n).padStart(2, '0');
+      entryTif = { tif: p.entryTif === 'GTC' ? 'GTC' : 'DAY' };
+      entryLabel = `${entryTif.tif} · cancels ${pad2(q.h)}:${pad2(q.m)} ET if unfilled (${Math.round(after)} min)`;
+    }
   }
   const parent = { ...common, action: credit ? 'SELL' : 'BUY', totalQuantity: lots, lmtPrice: round2(entryT), ...entryTif };
   const children = targets.map(t => ({ ...common, action: credit ? 'BUY' : 'SELL', totalQuantity: t.qty, lmtPrice: round2(t.price), tif: p.tif === 'GTC' ? 'GTC' : 'DAY' }));
