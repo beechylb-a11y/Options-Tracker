@@ -173,10 +173,12 @@ const note = { fontSize: 12.5, color: C.grey, lineHeight: 1.45, minWidth: 0 };
  * @param orderRef    tag on the TWS orders
  * @param editor      the inline controls (ProfitTaker variant="card")
  * @param onStaged    called after TWS accepted the staged orders
+ * @param lateEntry   true past the 0DTE entry cut-off (11:00 ET): staging is then an override
+ * @param onOverride  called with 'late-entry' after an override was staged, so the ticket records it
  */
 const fmtSigned = v => { const n = Number(v); return !isFinite(n) ? '—' : `${Math.abs(n).toFixed(2)} ${n >= 0 ? 'cr' : 'db'}`; };
 
-export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, when, stageLegs, stageWhyNot, tif = 'DAY', entryTif = 'DAY', orderRef, editor, onStaged }) {
+export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, when, stageLegs, stageWhyNot, tif = 'DAY', entryTif = 'DAY', orderRef, editor, onStaged, lateEntry = false, onOverride }) {
   const N = exitNumbers({ net, win, qty, plan, maxRisk, tick: comboTick(head.underlying) });
   const [health, setHealth] = useState(null);
   const [acct, setAcct] = useState(() => { try { return localStorage.getItem(ACCT_KEY) || ''; } catch { return ''; } });
@@ -206,18 +208,24 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
   const desc = [head.underlying, head.expiryLabel, strikes].filter(Boolean).join(' ');
   const paper = health && health.mode === 'paper';
   const cutoff = entryTif === 'CUTOFF' || entryTif === 'GTD';
-  const entryTifLabel = cutoff ? 'DAY · cancels 11:00 ET' : entryTif;
+  // Past the cut-off the bridge refuses a CUTOFF entry ("Past the 11:00 ET entry
+  // cut-off"). The override (Dec 2026) stages it as a plain DAY order instead — still
+  // transmit off — and the ticket records that the entry rule was set aside.
+  const override = cutoff && lateEntry;
+  const entryTifLabel = override ? 'DAY · override, past the 11:00 ET cut-off' : cutoff ? 'DAY · cancels 11:00 ET' : entryTif;
 
   async function stage() {
     if (!bridgeUrl || !stageLegs) return;
     setSt({ s: 'busy' });
     try {
       const body = { underlying: head.underlying, legs: stageLegs, lots: N.q, side: cr ? 'credit' : 'debit', entry: N.entry,
-        targets: N.targets.map(t => ({ qty: t.qty, price: t.price })), tif, entryTif, account: acct || undefined, orderRef };
+        targets: N.targets.map(t => ({ qty: t.qty, price: t.price })), tif, entryTif: override ? 'DAY' : entryTif, account: acct || undefined, orderRef,
+        ...(override ? { override: 'late-entry' } : {}) };
       const r = await fetch(`${bridgeUrl}/api/stage-order`, { method: 'POST', headers: { ...HDR, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       let j = null; try { j = await r.json(); } catch { j = null; }
       if (!r.ok || !j || !j.staged) throw new Error((j && j.error) || (r.status === 404 ? 'The bridge is on old code — git pull on the Mac and restart it' : `bridge said ${r.status}`));
       setSt({ s: 'ok', summary: j.summary || [], account: j.account, midAtSend: j.midAtSend, spreadAtSend: j.spreadAtSend, entry: N.entry * (cr ? 1 : -1) });
+      if (override && onOverride) onOverride('late-entry');
       onStaged && onStaged(j);
     } catch (e) {
       setSt({ s: 'err', msg: e.message || String(e) });
@@ -320,10 +328,11 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
         <div data-testid="stage-bar" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 14px', background: C.bg, borderTop: `1px solid ${C.line2}` }}>
           {stageLegs && bridgeUrl && (N.targets.length > 0 || N.hold) ? (
             <>
-              <button data-testid="stage-btn" onClick={stage} disabled={st.s === 'busy' || (health && health.connected === false)}
+              <button data-testid={override ? 'stage-override' : 'stage-btn'} onClick={stage} disabled={st.s === 'busy' || (health && health.connected === false)}
+                title={override ? 'Past the 10:45–11:00 ET entry window. Stages the entry anyway (DAY, transmit off) and records the override on the trade.' : undefined}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 7, padding: '8px 14px', borderRadius: 9, fontSize: 13.5, fontWeight: 800, cursor: 'pointer',
-                  border: `1px solid ${C.blue}`, background: alpha(C.blue, '22'), color: C.white, opacity: st.s === 'busy' ? 0.6 : 1 }}>
-                <Send size={14} /> {st.s === 'busy' ? 'Staging…' : 'Stage in TWS'}
+                  border: `1px solid ${override ? C.amber : C.blue}`, background: alpha(override ? C.amber : C.blue, '22'), color: C.white, opacity: st.s === 'busy' ? 0.6 : 1 }}>
+                <Send size={14} /> {st.s === 'busy' ? 'Staging…' : override ? 'Override · stage anyway' : 'Stage in TWS'}
               </button>
               {health && health.mode ? (
                 <span data-testid="stage-mode" style={{ fontSize: 11, fontWeight: 800, letterSpacing: '.06em', padding: '3px 8px', borderRadius: 6,
@@ -337,7 +346,7 @@ export default function ExitPlanCard({ head = {}, net, win, qty, plan, maxRisk, 
               ) : accounts.length === 1 ? <span style={{ fontFamily: MONO, fontSize: 12.5, color: C.soft }}>{accounts[0]}</span> : null}
               <span style={note}>
                 {health && health.connected === false ? 'TWS is not connected to the bridge.'
-                  : <>Sends {openAct} {N.q} @ {N.entry.toFixed(2)}{N.hold ? ' on its own (held to expiry — no profit target)' : <> + {N.targets.length > 1 ? `${N.targets.length} profit targets` : `the profit target @ ${N.targets[0].price.toFixed(2)}`}</>} with <b>transmit off</b>. Entry is {cutoff ? <><b>DAY</b>, and the bridge <b>cancels it at 11:00 ET if nothing has filled</b> (TWS won’t take a timed order on this combo)</> : entryTifLabel}. Nothing trades until you click Transmit in TWS. No stop is sent.</>}
+                  : <>{override && <b data-testid="stage-late" style={{ color: C.amber }}>Past the 11:00 ET entry cut-off — this is an override and is recorded on the trade. </b>}Sends {openAct} {N.q} @ {N.entry.toFixed(2)}{N.hold ? ' on its own (held to expiry — no profit target)' : <> + {N.targets.length > 1 ? `${N.targets.length} profit targets` : `the profit target @ ${N.targets[0].price.toFixed(2)}`}</>} with <b>transmit off</b>. Entry is {override ? <><b>DAY</b> with no auto-cancel</> : cutoff ? <><b>DAY</b>, and the bridge <b>cancels it at 11:00 ET if nothing has filled</b> (TWS won’t take a timed order on this combo)</> : entryTifLabel}. Nothing trades until you click Transmit in TWS. No stop is sent.</>}
                 {N.ticked && <span data-testid="tick-note" style={{ display: 'block', marginTop: 4 }}>
                   {head.underlying || 'This'} combos trade in ${N.tick.toFixed(2)} steps, so the prices above are rounded your way:
                   {' '}entry {N.entry.toFixed(2)} (ticket {N.rawEntry.toFixed(2)}){N.targets.filter(t => t.price !== t.rawPrice).map((t, i) => <span key={i}>, {t.label.toLowerCase()} {t.price.toFixed(2)} ({t.rawPrice.toFixed(2)})</span>)}.
