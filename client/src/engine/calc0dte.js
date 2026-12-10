@@ -258,6 +258,8 @@ export const MOVE_COST_BANDS = { low: 0.8, moderate: 1.25, block: 2.0 };
 // figure: it is what the shadow loop records as move_cost, so the learning loop's
 // "atr" and "horizon" rulers stay comparable. The block level itself is unchanged.
 export const FULL_SESSION_HOURS = 6.5;
+/** The ruler the live gamma block uses, by the learning loop's name for it (suggest.js). */
+export const GAMMA_RULER_LIVE = 'horizon';
 export function gammaHorizonScale(hours) {
   const h = Number(hours);
   return Number.isFinite(h) && h > 0 ? Math.min(1, h / FULL_SESSION_HOURS) : 1;
