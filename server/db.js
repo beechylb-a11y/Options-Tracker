@@ -1582,6 +1582,18 @@ export async function listShadow({ account, unsettled, limit } = {}) {
     order by session_date desc, last_seen desc limit $${args.length}`, args);
   return rows;
 }
+// Shadow holds (Dec 2026): closed 45DTE winners the Mac keeps pricing to expiry
+// (client/src/engine/holdShadow.js). Empty until the table exists.
+export async function listHoldShadows({ account } = {}) {
+  const { rows: t } = await q(`select 1 from information_schema.tables where table_schema = 'options' and table_name = 'hold_shadows'`);
+  if (!t.length) return [];
+  const args = [], where = [];
+  if (account && account !== 'all') { args.push(account); where.push(`account = $${args.length}`); }
+  const { rows } = await q(`select ticket_ref, account, underlying, strategy, legs, expiry, close_by, entry_net, contracts, closed_at,
+      close_price, realised_pnl, close_reason, outcome, done, updated_at
+    from options.hold_shadows ${where.length ? 'where ' + where.join(' and ') : ''} order by closed_at desc, ticket_ref desc limit 500`, args);
+  return rows;
+}
 // Two outcomes, settled independently: held to expiry (settled_at) and managed
 // (managed_at). Each is written once.
 export async function settleShadow(items) {

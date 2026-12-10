@@ -76,5 +76,47 @@ export function createStore(db) {
     } catch (e) { console.error('[autotrack] run log failed:', e.message); }
   }
 
-  return { columns, canTrack, insertShadow, trackable, saveTrack, config, logRun };
+  // ── Shadow holds (Dec 2026, holdShadow.js): closed 45DTE winners priced on to expiry ──
+  let holdsAt = 0, holdsOk = false;
+  async function canHold() {
+    if (Date.now() - holdsAt < 10 * 60000) return holdsOk;
+    const { rows } = await db.query(`select 1 from information_schema.tables where table_schema = 'options' and table_name = 'hold_shadows'`);
+    holdsAt = Date.now(); holdsOk = rows.length > 0;
+    return holdsOk;
+  }
+  /** Closed 45DTE tickets of the last `days` and their close rows, for holdCandidates(). */
+  async function holdSources(days = 60) {
+    const { rows: decisions } = await db.query(`select row_no, engine, status, underlying, strategy, contracts, net_debit_credit, close_date,
+        close_price, actual_pnl, account, notes, wing_strikes
+      from options.decisions
+      where engine = '45DTE' and (status = 'Closed' or notes ~ 'Legs:') and (close_date is null or close_date >= (current_date - $1::int)::text)`, [days]);
+    const refs = decisions.filter(d => d.status === 'Closed').map(d => String(d.row_no));
+    const { rows: closes } = refs.length
+      ? await db.query(`select ticket_ref, notes, close_date from options.closes where ticket_ref = any($1)`, [refs])
+      : { rows: [] };
+    return { decisions, closes };
+  }
+  /** New shadow holds; an existing ticket is left alone. Returns how many were added. */
+  async function insertHolds(list) {
+    let n = 0;
+    for (const h of list || []) {
+      const { rowCount } = await db.query(`insert into options.hold_shadows (ticket_ref, account, engine, underlying, strategy, legs, expiry, close_by,
+          entry_net, contracts, closed_at, close_price, realised_pnl, close_reason)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) on conflict (ticket_ref) do nothing`,
+        [h.ticketRef, h.account, h.engine, h.underlying, h.strategy, JSON.stringify(h.legs), h.expiry, h.closeBy,
+         h.entryNet, h.contracts, h.closedAt, Number.isFinite(h.closePrice) ? h.closePrice : null, h.realisedPnl, h.closeReason]);
+      n += rowCount;
+    }
+    return n;
+  }
+  async function openHolds() {
+    const { rows } = await db.query(`select * from options.hold_shadows where not done order by ticket_ref`);
+    return rows.map(r => ({ ...r, entryNet: Number(r.entry_net), closeBy: r.close_by, closedAt: r.closed_at, realisedPnl: Number(r.realised_pnl) }));
+  }
+  async function saveHold(ticketRef, track, outcome, done) {
+    await db.query(`update options.hold_shadows set track = $2, outcome = $3, done = $4, updated_at = now() where ticket_ref = $1`,
+      [ticketRef, JSON.stringify(track), outcome ? JSON.stringify(outcome) : null, !!done]);
+  }
+
+  return { columns, canTrack, insertShadow, trackable, saveTrack, config, logRun, canHold, holdSources, insertHolds, openHolds, saveHold };
 }
