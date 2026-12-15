@@ -15,7 +15,7 @@ import { tradingSession, ticketSession, fmtSessionDate } from '../engine/session
 import { earningsSymbols, earningsWindow, isSingleStock } from '../engine/earnings';
 import { DEFAULT_STRIKE_METHOD, DELTA_TARGETS, deltaStrikePlan, bracketStrikes, pickByDelta, shortDeltaSummary, strikeGrid, typedStrikeStep } from '../engine/deltaStrikes';
 import { listedLadder } from '../engine/listedStrikes';
-import { shadowLegs, fairNet0, fairNet45, categoryOf, shadowSig, whyNoShadow } from '../engine/shadow';
+import { shadowLegs, fairNet0, fairNet45, categoryOf, shadowSig, whyNoShadow, maxLossPerCt } from '../engine/shadow';
 import { ENGINE_COMMIT, RULES_HASH, versionLine } from '../utils/engineVersion';
 import { defaultHalfSpread } from '../engine/managed';
 import { api } from '../utils/api';
@@ -1744,7 +1744,13 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
       kellyUsd: r.kellyDollar != null ? Math.round(r.kellyDollar) : null, contracts: Number.isFinite(r.contracts) ? Math.round(r.contracts) : null,
       entryNet: entryNet != null && Number.isFinite(entryNet) ? entryNet : null,
       entrySource: Number.isFinite(typed) && typed !== 0 ? 'ticket' : 'model',
-      win: fv(secBag, 'win') || null, risk: fv(secBag, 'risk') || null, pop: fv(secBag, 'pop') || null,
+      win: fv(secBag, 'win') || null,
+      // Risk, even on an UNSIZED verdict (Dec 2026): max loss is a property of the
+      // structure and needs no bankroll, so a verdict the engine could not size is
+      // still comparable in R. Without it the only ranking left is dollars per
+      // contract, where one SPX contract buries every ETF.
+      risk: fv(secBag, 'risk') || maxLossPerCt(legs, entryNet) || null,
+      pop: fv(secBag, 'pop') || null,
       entryHalfSpread: halfSpread,
       pMaxLoss: r.pMaxLoss != null ? +r.pMaxLoss.toFixed(4) : null,
       // The FULL-DAY figure (Dec 2026): the gate now reads the cost over the hours left,

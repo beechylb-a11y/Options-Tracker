@@ -45,23 +45,27 @@ describe('the live rule per grid look', () => {
 });
 
 describe('grid proposals against the live rule', () => {
-  it('a change names the live rule, the trading days and the share-settled looks', () => {
+  // Dec 2026: the grid runs once per settlement type, so SPX/XSP and SPY are judged apart.
+  it('proposes separately for cash-settled and share-settled, and never holds a share name', () => {
     const rows = days(11).flatMap((d, k) => ['SPX', 'XSP', 'SPY'].map((u, j) => look(d, u, { '½ VIX1D': { hold: 0.2 } }, k * 3 + j)));
-    const s = learnSuggestions(rows).suggestions.find(x => x.id === 'learn-grid-put');
-    expect(s.tone).toBe('change');
-    expect(s.title).toBe('0DTE bull put spreads: short at the ½ VIX1D EM, hold to expiry');
-    expect(s.evidence).toMatch(/for the live rule \(VIX1D EM; hold on cash-settled/);
-    expect(s.evidence).toMatch(/latest 11 looks \(4 trading days, 3 underlyings\)/);
-    expect(s.evidence).toMatch(/\+2\.20R over 11 looks \(\+0\.20R each\)/);
-    expect(s.evidence).toMatch(/Only 4 trading days in the test/);
-    expect(s.evidence).toMatch(/settle in shares/);
-    expect(s.evidence).not.toMatch(/IVX EM, close at 25%\)/);
+    const all = learnSuggestions(rows, { minN: 10 }).suggestions;
+    const cash = all.find(x => x.id === 'learn-grid-put-cash');
+    expect(cash.tone).toBe('change');
+    expect(cash.title).toBe('0DTE bull put spreads on cash-settled indices: short at the ½ VIX1D EM, hold to expiry');
+    expect(cash.evidence).toMatch(/for the live rule \(VIX1D EM, hold to expiry\)/);
+    expect(cash.evidence).toMatch(/Picked from 9 combinations/);
+    expect(cash.evidence).toMatch(/\+0\.20R each/);
+    expect(cash.evidence).not.toMatch(/settle in shares/);
+    const share = all.find(x => x.id === 'learn-grid-put-share');
+    expect(share.title).not.toMatch(/hold to expiry/i);
+    expect(share.evidence).toMatch(/Picked from 6 combinations/);
+    expect(share.evidence).toMatch(/closes share-settled names before the bell/);
   });
   it('keeps the live bull put rule when it is what wins', () => {
     const rows = days(33).map((d, i) => look(d, 'SPX', { VIX1D: { hold: 0.2 } }, i));
-    const s = learnSuggestions(rows).suggestions.find(x => x.id === 'learn-grid-put');
+    const s = learnSuggestions(rows).suggestions.find(x => x.id === 'learn-grid-put-cash');
     expect(s.tone).toBe('keep');
-    expect(s.title).toBe('Keep 0DTE bull put spreads at the VIX1D EM');
+    expect(s.title).toBe('Keep 0DTE bull put spreads on cash-settled indices at the VIX1D EM');
     expect(s.evidence).not.toMatch(/Only \d+ trading days/);
   });
 });

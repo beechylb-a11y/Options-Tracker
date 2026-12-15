@@ -9,25 +9,15 @@
 // average on one scale, with $/contract alongside. Every figure carries its sample
 // size and a 95% interval; nothing here is read as a finding below MIN_N.
 
-import { valueAtExpiry } from './shadow.js';
+import { maxLossPerCt } from './shadow.js';
 import { realOutcome } from './realMarks.js';
 
 export const MIN_N = 10;          // below this a group is "too few to tell"
 export const SOLID_N = 30;        // from here the read is labelled solid
 
-/** Worst case per contract held to expiry, from the legs and entry; null if unbounded. */
-export function maxLossPerCt(legs, entryNet) {
-  if (!Array.isArray(legs) || !legs.length || !Number.isFinite(entryNet)) return null;
-  const ks = legs.map(l => l.strike);
-  const hi = Math.max(...ks), lo = Math.min(...ks);
-  const pts = [0, lo, ...ks, hi, hi * 2, hi * 4];
-  const pnl = S => (valueAtExpiry(legs, S) + entryNet) * 100;
-  const vals = pts.map(pnl);
-  // Still falling past 2x the top strike means an uncovered short: no defined max loss.
-  if (pnl(hi * 4) < pnl(hi * 2) - 1e-6) return null;
-  const worst = Math.min(...vals);
-  return worst < 0 ? -worst : null;
-}
+// maxLossPerCt moved to shadow.js (Dec 2026) so shadowSummary can reach it without
+// a cycle; re-exported here, where every caller already looks for it.
+export { maxLossPerCt };
 
 /**
  * One settled row → { r, pnl, R, win } or null.
