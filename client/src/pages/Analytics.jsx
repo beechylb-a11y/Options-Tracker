@@ -3,7 +3,7 @@ import { BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContai
 import { TrendingUp, Calendar, Clock, Layers, Activity } from 'lucide-react';
 import { api } from '../utils/api';
 import { fmt$, pnlColor, localISODate } from '../utils/format';
-import { filterTracker, mergeClosedTrades, rowWl, BA_GREEN, BA_RED } from '../utils/stats';
+import { filterTracker, mergeClosedTrades, rowWl, isAggExcluded, BA_GREEN, BA_RED } from '../utils/stats';
 import ErrorBanner from '../components/ErrorBanner';
 import { blendCapture, CAPTURE_K } from '../engine/capture';
 import { assumedCapture0 } from '../engine/calc0dte';
@@ -20,6 +20,8 @@ import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from 
 import AutotrackCard from '../components/AutotrackCard';
 import HoldShadowCard from '../components/HoldShadowCard';
 import HonestyPanel from '../components/HonestyPanel';
+import RiskRatioPanel, { useBenchmarks } from '../components/RiskRatioPanel';
+import { monthsNeeded } from '../utils/riskRatios';
 import { takeAnalyticsSection } from '../utils/analyticsJump';
 import { CONFIG_KEY as DECISIONS_KEY, WAIT_DAYS, WAIT_MORE, keyOf, parseDecisions, decide, placeSuggestions } from '../utils/suggestionDecisions';
 
@@ -133,7 +135,7 @@ export default function Analytics({ authenticated, account, accounts = [] }) {
       {section === 'time' && <TimePatterns closed={closed} />}
       {section === 'regime' && <RegimePerformance closed={closed} decisions={decisions} />}
       {section === 'decay' && <DTEAnalysis closed={closed} />}
-      {section === 'rolling' && <RollingStats closed={closed} />}
+      {section === 'rolling' && <RollingStats closed={closed} account={account} accounts={accounts} />}
       {section === 'capture' && <><CaptureTracker account={account} /><HoldShadowCard account={account} /></>}
       {section === 'verdicts' && <ShadowVerdicts account={account} />}
       {section === 'fills' && <FillQuality account={account} />}
@@ -1312,7 +1314,7 @@ function DTEAnalysis({ closed }) {
 // ═══════════════════════════════════════════
 //  ROLLING STATS
 // ═══════════════════════════════════════════
-function RollingStats({ closed }) {
+function RollingStats({ closed, account, accounts = [] }) {
   // Rolling 10-trade win rate
   const rollingBA = [];
   const rollingPnl = [];
@@ -1366,24 +1368,19 @@ function RollingStats({ closed }) {
     return { label: t.entryDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }), expectancy: Math.round(cumPnl / (i + 1) * 100) / 100, idx: i };
   });
 
-  // Daily Sharpe / Sortino — aggregate closed P&L by close-date day.
-  // Computed on daily $ P&L (not % returns), annualised with √252.
-  const dailyPnl = {};
-  closed.forEach(t => {
-    if (!t.closeDate) return;
-    const k = localISODate(t.closeDate);
-    dailyPnl[k] = (dailyPnl[k] || 0) + t.pnl;
-  });
-  const dailyVals = Object.values(dailyPnl);
-  const nDays = dailyVals.length;
-  let sharpe = null, sortino = null;
-  if (nDays >= 10) {
-    const mean = dailyVals.reduce((s, v) => s + v, 0) / nDays;
-    const std = Math.sqrt(dailyVals.reduce((s, v) => s + (v - mean) ** 2, 0) / (nDays - 1));
-    const downStd = Math.sqrt(dailyVals.reduce((s, v) => s + Math.min(0, v) ** 2, 0) / nDays);
-    if (std > 0) sharpe = mean / std * Math.sqrt(252);
-    if (downStd > 0) sortino = mean / downStd * Math.sqrt(252);
-  }
+  // Sharpe / Sortino: daily return on bankroll with flat days counted, above cash, beside
+  // benchmarks over the same days (utils/riskRatios.js, components/RiskRatioPanel.jsx).
+  const ratioEvents = closed.filter(t => t.closeDate && !isNaN(t.closeDate)).map(t => ({ date: localISODate(t.closeDate), pnl: t.pnl }));
+  const todayISO = localISODate(new Date());
+  const firstClose = ratioEvents.reduce((m, e) => (!m || e.date < m ? e.date : m), '');
+  let bridgeUrl = '';
+  try { bridgeUrl = localStorage.getItem('bridgeUrl') || ''; } catch (e) { /* private mode */ }
+  const bench = useBenchmarks(bridgeUrl, monthsNeeded(firstClose, todayISO));
+  // One account → its starting bankroll; all accounts → the real ones together.
+  const bankroll = (!account || account === 'all'
+    ? accounts.filter(a => !isAggExcluded(a.id, accounts))
+    : accounts.filter(a => a.id === account)
+  ).reduce((sum, a) => sum + (parseFloat(a.startingBankroll) || 0), 0);
 
   // R-multiple histogram. True per-trade risk isn't recorded, so R is proxied
   // as pnl / |average losing trade| of the filtered set.
@@ -1418,18 +1415,7 @@ function RollingStats({ closed }) {
           cls={cumPnl > 0 ? 'text-green' : 'text-red'} />
       </div>
 
-      {/* Daily risk-adjusted KPIs */}
-      <div className="grid grid-cols-4 gap-3">
-        <MiniKPI label="Daily Sharpe (ann.)" value={sharpe !== null ? sharpe.toFixed(2) : '--'}
-          sub={nDays >= 10 ? `${nDays} trading days` : 'Need 10+ trading days'}
-          cls={sharpe !== null ? (sharpe >= 0 ? 'text-green' : 'text-red') : ''} />
-        <MiniKPI label="Daily Sortino (ann.)" value={sortino !== null ? sortino.toFixed(2) : '--'}
-          sub={nDays >= 10 ? `${nDays} trading days` : 'Need 10+ trading days'}
-          cls={sortino !== null ? (sortino >= 0 ? 'text-green' : 'text-red') : ''} />
-        <div className="col-span-2 flex items-center text-[12px] text-text-faint px-2">
-          Sharpe/Sortino are computed on daily $ P&L (grouped by close date), not % returns, annualised with √252.
-        </div>
-      </div>
+      <RiskRatioPanel events={ratioEvents} bankroll={bankroll} bench={bench} today={todayISO} hasBridge={!!bridgeUrl} />
 
       <div className="grid grid-cols-2 gap-4">
         {/* Rolling win rate */}

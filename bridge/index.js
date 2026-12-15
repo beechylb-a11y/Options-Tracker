@@ -19,6 +19,7 @@ import { earningsBetween } from './earnings.js';
 import { buildStage, whatIfSummary, excessAfter } from './stageOrder.js';
 import { completedRecord, isFilled, withLegs } from './completedOrders.js';
 import { SUMMARY_TAGS, foldSummary } from './accountSummary.js';
+import { BENCHMARKS, durationFor, foldBars } from './benchmarkBars.js';
 import { execRecord, mergeJournal, withCommission, pruneJournal, journalFills } from './execJournal.js';
 import { greeksFromQuote, parityspot, nyRth, DAILY_GRID } from './bsModel.js';
 import { execStem, comboMidOf, ticketSign, execSign, cutoffAction, dueCutoffs, prune } from './orderWatch.js';
@@ -1105,6 +1106,62 @@ app.get('/api/history', async (req, res) => {
       errors: errors.length ? errors : undefined,
       timezone: 'exchange-local (US/Eastern for US equities), RTH only',
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Benchmark daily closes (Dec 2026) ────────────────────────────────────────
+// GET /api/benchmarks?months=6[&fresh=1]
+// Daily closes for the assets Analytics › Rolling stats compares Sharpe / Sortino with
+// (plan and proxies: benchmarkBars.js). One request per series, one at a time with a
+// pause (IBKR pacing); a series that fails comes back with its error and the rest still
+// answer. Daily bars only move once a day, so the answer is kept for 6 hours.
+const BENCH_TTL_MS = 6 * 3600 * 1000;
+const benchCache = new Map();
+let benchBusy = null;
+function benchContract(t) {
+  if (t.kind === 'FUT') return getESContract();
+  if (t.kind === 'IND') return { symbol: t.symbol, secType: SecType.IND, exchange: t.exchange || 'CBOE', currency: 'USD' };
+  const c = { symbol: t.symbol, secType: SecType.STK, exchange: 'SMART', currency: 'USD' };
+  if (t.primaryExch) c.primaryExch = t.primaryExch;
+  return c;
+}
+app.get('/api/benchmarks', async (req, res) => {
+  try {
+    const months = Math.max(1, Math.min(12, parseInt(req.query.months || '6', 10) || 6));
+    const hit = benchCache.get(months);
+    if (hit && !req.query.fresh && Date.now() - hit.at < BENCH_TTL_MS) return res.json({ ...hit.body, cached: true });
+    await connectTWS();
+    if (!connected) return res.status(503).json({ error: 'Not connected to TWS' });
+    if (benchBusy) await benchBusy.catch(() => {});
+    const run = (async () => {
+      const series = {};
+      for (const b of BENCHMARKS) {
+        const tried = [];
+        let got = null;
+        for (const t of b.tries) {
+          let bars = [];
+          try {
+            // ADJUSTED_LAST only answers with an empty end time; daily bars, regular hours.
+            bars = foldBars(await getHistoricalBars(benchContract(t), durationFor(months), '1 day', t.what, '', 1, 1));
+          } catch (e) { tried.push(`${t.symbol}/${t.what}: ${e.message}`); }
+          console.log(`[BRIDGE] benchmark ${b.id} ${t.symbol}/${t.what}: ${bars.length} bars`);
+          if (bars.length > 1) { got = { symbol: t.symbol, what: t.what, via: t.via, bars }; break; }
+          if (!tried.length || !tried[tried.length - 1].startsWith(`${t.symbol}/${t.what}`)) tried.push(`${t.symbol}/${t.what}: no bars`);
+          await new Promise(r => setTimeout(r, 400));
+        }
+        series[b.id] = got ? { label: b.label, ...got, tried: tried.length ? tried : undefined }
+          : { label: b.label, bars: [], error: tried.join('; ') };
+        await new Promise(r => setTimeout(r, 400));
+      }
+      return { months, at: new Date().toISOString(), series };
+    })();
+    benchBusy = run;
+    const body = await run.finally(() => { if (benchBusy === run) benchBusy = null; });
+    // Keep it only when the two series everything hangs off came back.
+    if (body.series.shares.bars.length && body.series.cash.bars.length) benchCache.set(months, { at: Date.now(), body });
+    res.json(body);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
