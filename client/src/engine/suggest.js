@@ -17,6 +17,7 @@ import { learnSuggestions, fmtTot, THIN_DAYS } from './learn.js';
 import { EDGE_SETUP_WEIGHT, EDGE_SIZING, blendEdge } from './edgeScore.js';
 import { EDGE_PASS_BELOW, edgeTooLow } from './edgeGate.js';
 import { sessionMeanTest, wildClusterTest, sessionsNeeded, iccOf, walkForward, bootShare } from './gateStats.js';
+import { candidates45 } from './suggest45.js';
 
 /** A verdict's setup score (before pricing), or NaN when only a priced composite is on the row. */
 export function setupScoreOf(row) {
@@ -402,6 +403,11 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
     else if (t) out.push({ id: 'ivr', tone: 'keep', title: 'No IV rank floor is earning its place',
       evidence: `Across ${creditSales.length} credit sales, no minimum IV rank beat taking them all on the latest third.` });
   } else waiting.push({ what: 'Minimum IV rank for credit structures', n: creditSales.length });
+
+  // 4b. 45DTE candidates from the Dec 2026 score study: fill cost, IV − HV for sellers,
+  // IV rank for time spreads (engine/suggest45.js). Judged on real marks at the touch.
+  const c45 = candidates45(rows);
+  out.push(...c45.suggestions); waiting.push(...c45.waiting);
 
   // 5. EV model direction.
   const ev = g => calibrate(rows, 'ev', { outcome }).find(x => x.key === g);
