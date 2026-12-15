@@ -412,23 +412,39 @@ function NeedsYouCard({ rows, expiries, onReview }) {
 }
 
 // ── Realised P&L bars ──
-function RealisedCard({ trades }) {
+// A year is twelve columns in a card about 220px wide, so (Dec 2026) the labels go to
+// initials, the gap narrows, and the value tag is taken out of the flow and pinned inside
+// the card. Left in the flow, the tag's ~70px set the column's minimum width and the whole
+// row grew past the card: the last months and the current month's tag drew over the tile beside it.
+const TAG_COLS = 4;   // a tag is about four columns wide, so two any closer would touch
+function tagSide(i, n) {
+  if (i <= 1) return { left: 0 };
+  if (i >= n - 2) return { right: 0 };
+  return { left: '50%', transform: 'translateX(-50%)' };
+}
+export function RealisedCard({ trades }) {
   const [mode, setMode] = useState('week');
   const bars = useMemo(() => realisedBars(trades, mode, nyISODate()), [trades, mode]);
   const mx = Math.max(1, ...bars.map(b => Math.abs(b.pnl)));
+  const tight = bars.length > 5;   // a year, and the six-week months
+  const nowI = bars.findIndex(b => b.now);
+  const maxI = bars.findIndex(b => b.pnl !== 0 && Math.abs(b.pnl) === mx);
+  const apart = tight ? TAG_COLS : 2;   // wide columns hold the two tags apart by themselves
+  const tagged = i => bars[i].pnl !== 0 && (i === nowI || (i === maxI && (nowI < 0 || Math.abs(maxI - nowI) >= apart)));
   return (
     <section className="card vd-card vd-compact" data-testid="vd-realised">
       <div className="flex items-center justify-between gap-2">
         <span style={lab}>Realised P&amp;L</span>
         <Seg options={[['week', 'Wk'], ['month', 'Mo'], ['year', 'Yr']]} value={mode} onChange={setMode} testid="vd-realised-mode" />
       </div>
-      <div className="flex items-end gap-2 mt-2" style={{ height: 128 }}>
+      <div className="flex items-end mt-2" style={{ height: 128, gap: tight ? 3 : 8, overflow: 'hidden' }}>
         {bars.map((b, i) => (
-          <div key={i} className="flex-1 flex flex-col items-center justify-end gap-2 h-full" title={`${b.label}: ${fmt$(b.pnl)}`}>
-            {(b.now || Math.abs(b.pnl) === mx) && b.pnl !== 0 && <span className="vd-tag">{money(b.pnl)}</span>}
+          <div key={i} className="flex-1 flex flex-col items-center justify-end h-full" data-testid="vd-realised-bar"
+            style={{ minWidth: 0, position: 'relative', gap: tight ? 6 : 8 }} title={`${b.label}: ${fmt$(b.pnl)}`}>
+            {tagged(i) && <span className="vd-tag" data-testid="vd-realised-tag" style={{ position: 'absolute', top: 0, ...tagSide(i, bars.length), pointerEvents: 'none' }}>{money(b.pnl)}</span>}
             <span style={{ width: '100%', maxWidth: 34, height: Math.max(b.pnl ? 5 : 3, Math.abs(b.pnl) / mx * 78), borderRadius: 9, opacity: b.future ? 0.35 : 1,
               background: b.now ? 'linear-gradient(180deg,#6aa8ff,#3d82f0)' : b.pnl < 0 ? 'linear-gradient(180deg, rgba(255,163,154,0.85), rgba(255,163,154,0.35))' : 'linear-gradient(180deg, rgba(255,255,255,0.6), rgba(255,255,255,0.14))' }} />
-            <span style={{ ...lab, fontSize: 12 }}>{b.label}</span>
+            <span style={{ ...lab, fontSize: tight ? 11 : 12, color: b.now ? '#fff' : lab.color, fontWeight: b.now ? 700 : 400 }}>{(tight && b.short) || b.label}</span>
           </div>
         ))}
       </div>
