@@ -105,21 +105,53 @@ export function expiryPassed(expiry, now = new Date()) {
   return hm >= 16 * 60 + 15;
 }
 
-/** Summary per category: n, settled, win rate and mean P&L per contract. */
+/** Worst case per contract held to expiry, from the legs and entry; null if unbounded. */
+export function maxLossPerCt(legs, entryNet) {
+  if (!Array.isArray(legs) || !legs.length || !Number.isFinite(entryNet)) return null;
+  const ks = legs.map(l => l.strike);
+  const hi = Math.max(...ks), lo = Math.min(...ks);
+  const pts = [0, lo, ...ks, hi, hi * 2, hi * 4];
+  const pnl = S => (valueAtExpiry(legs, S) + entryNet) * 100;
+  const vals = pts.map(pnl);
+  // Still falling past 2x the top strike means an uncovered short: no defined max loss.
+  if (pnl(hi * 4) < pnl(hi * 2) - 1e-6) return null;
+  const worst = Math.min(...vals);
+  return worst < 0 ? -worst : null;
+}
+
+/**
+ * What a verdict had at risk per contract: the figure recorded with it, else the
+ * structural max loss from its own legs (Dec 2026). Max loss is a property of the
+ * structure — it needs no bankroll — so an UNSIZED verdict, which by definition has
+ * no sizing, still has a risk, and without one it can only be ranked in dollars,
+ * where a single SPX contract buries every ETF.
+ */
+export function riskPerCt(row) {
+  const stored = Number(row.risk ?? row.maxRisk);
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  return maxLossPerCt(Array.isArray(row.legs) ? row.legs : [], Number(row.entry_net ?? row.entryNet));
+}
+
+/** Summary per category: n, settled, win rate, mean P&L per contract and mean R. */
 export function shadowSummary(rows) {
   const out = {};
   for (const r of rows || []) {
     const c = r.category || 'unknown';
-    const s = out[c] || (out[c] = { n: 0, settled: 0, wins: 0, pnl: 0 });
+    const s = out[c] || (out[c] = { n: 0, settled: 0, wins: 0, pnl: 0, rN: 0, rSum: 0 });
     s.n++;
     const p = Number(r.pnl_per_ct ?? r.pnlPerCt);
     if (r.settled_at || r.settledAt) {
-      if (Number.isFinite(p)) { s.settled++; s.pnl += p; if (p > 0) s.wins++; }
+      if (Number.isFinite(p)) {
+        s.settled++; s.pnl += p; if (p > 0) s.wins++;
+        const risk = riskPerCt(r);
+        if (risk > 0) { s.rN++; s.rSum += p / risk; }
+      }
     }
   }
   for (const s of Object.values(out)) {
     s.winRate = s.settled ? s.wins / s.settled : null;
     s.avg = s.settled ? s.pnl / s.settled : null;
+    s.avgR = s.rN ? s.rSum / s.rN : null;
   }
   return out;
 }

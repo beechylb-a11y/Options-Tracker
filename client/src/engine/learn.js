@@ -259,10 +259,20 @@ export function liveGridRule(side, r) {
   if (side === 'put' && cellOf('VIX1D')) return ['VIX1D', isCashSettled0(r.underlying) ? 'hold' : distTarget(cellOf('VIX1D'), ivx)];
   return ['IVX', distTarget(ivx, ivx)];
 }
-export const LIVE_GRID_TEXT = {
-  put: 'VIX1D EM; hold on cash-settled indices, else close at 25% (50% when far out)',
-  call: 'IVX EM, close at 25%',
-};
+// ── Settlement groups (Dec 2026, Vasa 15 Dec) ──
+// The 11 Dec cards proposed "hold to expiry" off a window where 46 of 58 looks were
+// ETFs and single stocks. The engine only holds cash-settled indices through the bell:
+// holding a short spread on a share-settled name means assignment. So the grid runs
+// once per settlement type, and hold is not a candidate at all on the share side.
+export const SETTLE_GROUPS = [
+  { key: 'cash', label: 'cash-settled indices', has: r => isCashSettled0(r.underlying), exits: EXITS },
+  { key: 'share', label: 'share-settled names', has: r => !isCashSettled0(r.underlying), exits: EXITS.filter(e => e !== 'hold') },
+];
+const TARGET_TEXT = 'close at 25% (50% when far out)';
+export const liveGridText = (side, settle) =>
+  side === 'put' && settle === 'cash' ? 'VIX1D EM, hold to expiry'
+    : side === 'put' ? `VIX1D EM, ${TARGET_TEXT}`
+    : `IVX EM, ${TARGET_TEXT}`;
 /** The exit the engine gave a verdict (inputs.exitTarget), as a learn exit. */
 export function liveExitOf(r) {
   const et = (r.inputs || {}).exitTarget;
@@ -308,31 +318,41 @@ export function learnSuggestions(rows, { minN = 30 } = {}) {
       evidence: `No other exit beat it on the latest ${te.length} of ${cs.length} credit-spread verdicts (${d} trading days). ${ev}` });
   } else waiting.push({ what: 'Exit for 0DTE credit spreads', n: cs.length });
 
-  // B. Where to put the short — the counterfactual grid, put side and call side. A
-  // "look" is one underlying on one day, so the same day counts once per underlying.
+  // B. Where to put the short — the counterfactual grid, put side and call side, run
+  // once per settlement type. A "look" is one underlying on one day, so the same day
+  // counts once per underlying.
   const sess = gridSessions(rows);
-  if (sess.length >= minN) {
-    const [tr, te] = split(sess);
+  for (const sg of SETTLE_GROUPS) {
+    const grp = sess.filter(sg.has);
+    if (grp.length < minN) {
+      waiting.push({ what: `Credit-spread strike distance, ${sg.label} (looks: one underlying, one day)`, n: grp.length });
+      continue;
+    }
+    const [tr, te] = split(grp);
     const dTr = daysOf(tr), dTe = daysOf(te), uTe = new Set(te.map(r => r.underlying)).size;
-    const shareSettled = te.filter(r => !isCashSettled0(r.underlying)).length;
+    const combos = ANCHORS.flatMap(a => sg.exits.map(e => [a, e]));
     for (const side of ['put', 'call']) {
       const R = (r, a, e) => { const g = r.learn.grid.find(x => x.side === side && x.anchor === a); return g && g.risk > 0 ? g[e] / g.risk : 0; };
-      const combos = ANCHORS.flatMap(a => EXITS.map(e => [a, e]));
       const liveR = r => R(r, ...liveGridRule(side, r));
-      const best = combos.reduce((b, c) => (sumR(tr, r => R(r, ...c)) > sumR(tr, r => R(r, ...b)) ? c : b), liveGridRule(side, tr[0] || te[0]));
+      // Ties go to the live rule, so it seeds the search — never with an exit this
+      // group cannot use.
+      const lv = liveGridRule(side, tr[0] || te[0]);
+      const best = combos.reduce((b, c) => (sumR(tr, r => R(r, ...c)) > sumR(tr, r => R(r, ...b)) ? c : b),
+        sg.exits.includes(lv[1]) ? lv : [lv[0], sg.exits[0]]);
       const tb = sumR(te, r => R(r, ...best)), tc = sumR(te, liveR);
       const same = te.every(r => { const l = liveGridRule(side, r); return l[0] === best[0] && l[1] === best[1]; });
       const name = side === 'put' ? 'bull put' : 'bear call';
-      const ev = `Picked from 9 combinations on the earlier ${tr.length} looks (${dTr} trading days); on the latest ${te.length} looks `
-        + `(${dTe} trading days, ${uTe} underlyings) it made ${fmtTot(tb, te.length, 'looks')} against ${fmtTot(tc, te.length, 'looks')} for the live rule (${LIVE_GRID_TEXT[side]}). `
-        + `Modelled marks on the real path.${thin(dTe)}`
-        + (best[1] === 'hold' && shareSettled ? ` ${shareSettled} of the ${te.length} looks settle in shares (ETFs, single stocks): the engine holds to expiry on cash-settled indices only.` : '');
-      if (!same && tb > tc) out.push({ id: 'learn-grid-' + side, tone: 'change',
-        title: `0DTE ${name} spreads: short at the ${best[0]} EM, ${EXIT_LABEL[best[1]].toLowerCase()}`, evidence: ev });
-      else out.push({ id: 'learn-grid-' + side, tone: 'keep',
-        title: side === 'put' ? 'Keep 0DTE bull put spreads at the VIX1D EM' : 'Keep 0DTE bear call spreads at the IVX EM',
+      const ev = `Picked from ${combos.length} combinations on the earlier ${tr.length} looks (${dTr} trading days); on the latest ${te.length} looks `
+        + `(${dTe} trading days, ${uTe} underlying${uTe === 1 ? '' : 's'}) it made ${fmtTot(tb, te.length, 'looks')} against ${fmtTot(tc, te.length, 'looks')} `
+        + `for the live rule (${liveGridText(side, sg.key)}). Modelled marks on the real path.${thin(dTe)}`
+        + (sg.key === 'share' ? ' Hold to expiry is not tested here: the engine closes share-settled names before the bell.' : '');
+      const where = `0DTE ${name} spreads on ${sg.label}`;
+      if (!same && tb > tc) out.push({ id: `learn-grid-${side}-${sg.key}`, tone: 'change',
+        title: `${where}: short at the ${best[0]} EM, ${EXIT_LABEL[best[1]].toLowerCase()}`, evidence: ev });
+      else out.push({ id: `learn-grid-${side}-${sg.key}`, tone: 'keep',
+        title: `Keep ${where} at the ${liveGridText(side, sg.key).split(' EM')[0]} EM`,
         evidence: `No other anchor and exit beat the live rule on the latest third. ${ev}` });
     }
-  } else waiting.push({ what: 'Credit-spread strike distance (looks: one underlying, one day)', n: sess.length });
+  }
   return { suggestions: out, waiting };
 }

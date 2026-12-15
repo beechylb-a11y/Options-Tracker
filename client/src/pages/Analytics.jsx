@@ -271,6 +271,10 @@ function FillQuality({ account }) {
 //  it would have made held to expiry. Step 1 of the learning loop: the evidence.
 //  Calibration by blocker and score band comes next, once outcomes accumulate.
 // ═══════════════════════════════════════════
+// Avg R (Dec 2026): anything that rounds to zero reads as flat, never as a loss.
+const FLAT_R = 0.005;
+const fmtAvgR = v => v == null ? '—' : Math.abs(v) < FLAT_R ? '0.00R' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2) + 'R';
+const rTone = v => (v == null || Math.abs(v) < FLAT_R ? '' : v > 0 ? 'win' : 'loss');
 const CAT_LABEL = { taken: 'Taken', trade: 'Engine said trade, not taken', pass: 'Engine said pass', blocked: 'Blocked', unsized: 'Not sized' };
 function ShadowVerdicts({ account }) {
   const [rows, setRows] = useState(null);
@@ -305,7 +309,8 @@ function ShadowVerdicts({ account }) {
           <div className="text-text-muted text-xs mt-0.5" style={{ maxWidth: 720 }}>
             Every verdict the engine reached on a ticket, including the ones not taken, settled two ways: a managed exit along the day's
             actual path, and held to expiry against the close. Entry is your typed fill when there was one, otherwise the model's fair
-            price less half the combo spread; commission is taken off both outcomes.
+            price less half the combo spread; commission is taken off both outcomes. <b>Avg R</b> is the same outcome against what each
+            verdict had at risk, so a big index and an ETF count the same — read it before the dollar column, which follows notional size.
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -317,7 +322,7 @@ function ShadowVerdicts({ account }) {
       <table className="w-full text-sm mb-4" data-testid="shadow-summary">
         <thead><tr className="text-text-faint text-[12px] uppercase tracking-wider">
           <th className="text-left py-1.5">Verdict</th><th className="text-right">Recorded</th><th className="text-right">Settled</th>
-          <th className="text-right">Win rate</th><th className="text-right">Avg / contract</th></tr></thead>
+          <th className="text-right">Win rate</th><th className="text-right">Avg R</th><th className="text-right">Avg / contract</th></tr></thead>
         <tbody>
           {['taken', 'trade', 'pass', 'blocked', 'unsized'].filter(k => sum[k]).map(k => (
             <tr key={k} style={{ borderTop: '1px solid var(--c-21262d)' }}>
@@ -325,10 +330,13 @@ function ShadowVerdicts({ account }) {
               <td className="text-right mono">{sum[k].n}</td>
               <td className="text-right mono">{sum[k].settled}</td>
               <td className="text-right mono">{sum[k].winRate == null ? '—' : (sum[k].winRate * 100).toFixed(0) + '%'}</td>
+              <td className={'text-right mono ' + rTone(sum[k].avgR)}
+                  title={sum[k].avgR == null ? 'No defined max loss on these' : `${sum[k].rN} of ${sum[k].settled} have a max loss to measure against`}>
+                {fmtAvgR(sum[k].avgR)}</td>
               <td className={'text-right mono ' + (sum[k].avg == null ? '' : sum[k].avg >= 0 ? 'win' : 'loss')}>{sum[k].avg == null ? '—' : money(sum[k].avg)}</td>
             </tr>
           ))}
-          {!rows.length && <tr><td colSpan={5} className="py-3 text-text-muted">Nothing recorded yet. A verdict is kept once a ticket has sat unchanged for 20 seconds.</td></tr>}
+          {!rows.length && <tr><td colSpan={6} className="py-3 text-text-muted">Nothing recorded yet. A verdict is kept once a ticket has sat unchanged for 20 seconds.</td></tr>}
         </tbody>
       </table>
       {rows.length > 0 && <AutotrackCard rows={rows} />}

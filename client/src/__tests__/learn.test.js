@@ -82,7 +82,7 @@ describe('reading it back', () => {
     const exit = s.suggestions.find(x => x.id === 'learn-exit');
     expect(exit.tone).toBe('change');
     expect(exit.title).toMatch(/hold to expiry instead of closing at 25%/);
-    expect(s.suggestions.some(x => x.id === 'learn-grid-put')).toBe(true);
+    expect(s.suggestions.some(x => x.id === 'learn-grid-put-cash')).toBe(true);   // all SPX: the share group waits
     expect(learnSuggestions(rows.slice(0, 10)).waiting.map(w => w.what)).toContain('Exit for 0DTE credit spreads');
   });
 });
