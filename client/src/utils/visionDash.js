@@ -80,7 +80,9 @@ export function realisedBars(trades, mode, todayISO) {
   const y = +todayISO.slice(0, 4), m = +todayISO.slice(5, 7) - 1;
   return Array.from({ length: 12 }, (_, i) => {
     const mm = m - 11 + i, d0 = new Date(Date.UTC(y, mm, 1, 12)), d1 = new Date(Date.UTC(y, mm + 1, 1, 12));
-    return { label: MON[d0.getUTCMonth()], pnl: round(sum(iso(d0), iso(d1))), now: i === 11, future: false };
+    // `short` is the initial: twelve three-letter months don't fit across the card (Dec 2026).
+    const label = MON[d0.getUTCMonth()];
+    return { label, short: label[0], pnl: round(sum(iso(d0), iso(d1))), now: i === 11, future: false };
   });
 }
 
