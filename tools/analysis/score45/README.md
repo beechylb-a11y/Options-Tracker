@@ -8,3 +8,7 @@ Run the study with `--paths`, then (Python 3 + numpy):
 
 Ranges are a bootstrap over whole entry months. Findings: project doc
 `claude/45dte-predictive-quality-research-dec2026.md`.
+
+Strike and wing-width grid (`tools/theta-45dte-strikes.mjs` → `strikes.csv`):
+
+    STRIKES45_DIR=data/thetadata/results/strikes45-<date> SCORE45_DIR=... python3 tools/analysis/score45/strikes.py
