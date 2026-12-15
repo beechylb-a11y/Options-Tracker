@@ -34,7 +34,8 @@
 //   node --import ./bridge/autotrack/hook.mjs tools/theta-45dte-score.mjs --symbols SPY --from 2024-01-01 --to 2024-06-30
 //
 // Writes trades.csv (one row per symbol, day and structure) and days.csv (the rebuilt
-// inputs). tools/theta-45dte-score-summary.mjs reads trades.csv.
+// inputs); with --paths also paths.jsonl, each trade's daily [dte, mark, spread] in cents
+// to its expiry. tools/theta-45dte-score-summary.mjs reads trades.csv.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -186,6 +187,7 @@ function args() {
     else if (a[i] === '--symbols') o.symbols = a[++i].split(',');
     else if (a[i] === '--from') o.from = a[++i];
     else if (a[i] === '--to') o.to = a[++i];
+    else if (a[i] === '--paths') o.paths = true;
   }
   return o;
 }
@@ -201,6 +203,7 @@ function main() {
   fs.mkdirSync(out, { recursive: true });
   const tW = fs.createWriteStream(path.join(out, 'trades.csv')), dW = fs.createWriteStream(path.join(out, 'days.csv'));
   tW.write(TRADE_COLS.join(',') + '\n'); dW.write(DAY_COLS.join(',') + '\n');
+  const pW = o.paths ? fs.createWriteStream(path.join(out, 'paths.jsonl')) : null;
   const stats = { days: 0, trades: 0, noQuote: 0, unfinished: 0, noLegs: 0, snapBad: 0 };
 
   // The day's "VIX": the SPX 30-day ATM IV (SPXW first, so every symbol can read it).
@@ -233,11 +236,18 @@ function main() {
       const still = [];
       for (const tr of open) {
         const combo = comboFromQuotes(tr.row.legs, quoteMap(chain, tr.row.legs, tr.row.expiry));
-        tr.track = stepTrack(tr.track, tr.row, combo, at);
-        const te = timeExitOf(tr.row);
-        // Past the planned close with a leg still unquoted: close on the last mark it has.
-        if (!tr.track.done && today > te.ymd) tr.track = finishTrack(tr.track, tr.row, at);
-        if (tr.track.done) writeTrade(tr); else still.push(tr);
+        if (!tr.written) {
+          tr.track = stepTrack(tr.track, tr.row, combo, at);
+          const te = timeExitOf(tr.row);
+          // Past the planned close with a leg still unquoted: close on the last mark it has.
+          if (!tr.track.done && today > te.ymd) tr.track = finishTrack(tr.track, tr.row, at);
+          if (tr.track.done) { writeTrade(tr); tr.written = true; }
+        }
+        // --paths: every day's mark to the (near) expiry, whatever the exit rule did, so
+        // other targets, stops and closing days can be tried on the same trades.
+        if (pW && combo.ok) tr.path.push([dteBetween(today, tr.row.expiry), Math.round(combo.mark * 100), Math.round(combo.spread * 100)]);
+        if (pW ? today < tr.row.expiry : !tr.written) still.push(tr);
+        else if (pW && tr.written) pW.write(JSON.stringify({ id: tr.id, path: tr.path }) + '\n');
       }
       open = still;
 
@@ -287,7 +297,7 @@ function main() {
         const te = withG && (withG.criteria || []).find(c => /^Theta efficiency/.test(c.label));
         const row = { engine: '45DTE', underlying: und, strategy: structure, expiry, legs,
           inputs: { scan: { quote: { open: q.open, mid: q.mid, spread: q.spread, at: at.toISOString() } } } };
-        open.push({ row, track: initTrack(row, q, at), meta: {
+        open.push({ row, id: `${iso}|${sym}|${structure}`, path: [], written: false, track: initTrack(row, q, at), meta: {
           date: iso, symbol: sym, structure, pick: structure === pick ? 1 : 0,
           rating: ((res.ratings || []).find(s => s.name === structure) || {}).rating || null,
           regime: res.regime, outlook: data.outlook, ivr: data.ivr, iv: v.iv, hv, ivhv: hv > 0 ? v.iv / hv : null, term: termBiasFromIV(v.ivFront, v.ivBack),
@@ -297,10 +307,10 @@ function main() {
           snapShift: snap.shift, entryNat: q.open, entryMid: q.mid, spread: q.spread, risk, theta, commission: commissionPerCt(legs, 2) } });
       }
     }
-    stats.unfinished += open.length;
+    stats.unfinished += open.filter(x => !x.written).length;
     console.log(`${sym}: ${files.length} files, ${((Date.now() - t0) / 1000).toFixed(0)} s, ${stats.trades} trades so far`);
   }
-  tW.end(); dW.end();
+  tW.end(); dW.end(); if (pW) pW.end();
   fs.writeFileSync(path.join(out, 'run.json'), JSON.stringify({ ...stats, at: new Date().toISOString(), symbols: order, from: o.from, to: o.to }, null, 2));
   console.log(JSON.stringify(stats), '→', out);
 
