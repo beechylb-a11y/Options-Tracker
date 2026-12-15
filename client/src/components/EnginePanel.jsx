@@ -6,6 +6,7 @@ import ExitPlanCard from './ExitPlanCard';
 import { normalisePosition, planText, savePlan } from '../utils/ticketMath';
 import ReactDOM from 'react-dom';
 import { edgePassVerdict } from '../engine/edgeGate';
+import { pmlBlank } from '../engine/pmlBlank';
 import { calc0DTE } from '../engine/calc0dte';
 import { exit0 } from '../engine/rules0';
 import { gammaCheckOf } from '../engine/gammaCheck';
@@ -1693,7 +1694,8 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
     // (scans and unpriced tickets); the priced composite rarely reaches 75 (1 in 132
     // settled), so a floor on it passed nearly every priced ticket. The price is judged
     // by EV after commission just above. Retires "Take it smaller, or pass".
-    : edgePassVerdict(r.setupScore) || { word: 'Take the trade', tone: 'grade' };
+    // 0DTE's floor: a 45DTE ticket passes only under the engine's own "No setup" line.
+    : edgePassVerdict(r.setupScore, is0 ? '0DTE' : '45DTE') || { word: 'Take the trade', tone: 'grade' };
   const vTone = verdict.tone === 'pass'
     ? { color: 'var(--c-e3833c)', bg: 'linear-gradient(180deg,var(--c-24160c) 0%,var(--c-170f0a) 100%)', border: 'var(--c-9a4f1c)' }
     : verdict.tone === 'bad'
@@ -3718,7 +3720,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
             {!r.hardBlocker && (
               <EdgeRow ev={missingInputs ? null : r.ev} pml={r.pMaxLoss} needsSizing={!!missingInputs}
                 pop={(() => { const x = parseFloat(is0 ? i0.pop : i45.pop); return isFinite(x) && x > 0 ? x : null; })()}
-                kellyCt={r.kellyContracts ?? r.contracts} kellyDollar={r.kellyDollar} />
+                kellyCt={r.kellyContracts ?? r.contracts} kellyDollar={r.kellyDollar} strategy={r.legStrat || effectiveStrat} />
             )}
 
         {!vGrid && renderStrikeControls()}
@@ -6189,9 +6191,9 @@ function ChoiceCard({ c, price, underlying, rrMax, onSwitch, onNewTab, onHover, 
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <CardBar label="Max-loss chance" value={c.pml == null ? 'no greeks' : `${(c.pml * 100).toFixed(1)}%`}
+        <CardBar label="Max-loss chance" value={c.pml == null ? pmlBlank(c.name).v : `${(c.pml * 100).toFixed(1)}%`}
           pct={c.pml == null ? null : (c.pml / 0.4) * 100} color={pmlClr}
-          title="Probability price finishes beyond a wing — model and delta cross-check blended" />
+          title={c.pml == null ? pmlBlank(c.name).title : 'Probability price finishes beyond a wing — model and delta cross-check blended'} />
         <CardBar label="Reward : risk" value={c.rr == null ? '--' : `${c.rr.toFixed(2)}:1`}
           pct={c.rr == null || !rrMax ? null : (c.rr / rrMax) * 100} color="var(--c-58a6ff)"
           title={c.priced === 'fair' ? 'Max profit over max loss at the model’s fair price for these strikes' : 'Max profit over max loss at this ticket’s net'} />

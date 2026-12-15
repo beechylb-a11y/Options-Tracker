@@ -95,17 +95,26 @@ export const is45Mark = min => min >= OPEN_MIN + 15 && min <= 15 * 60 + 45 && (m
 
 /** The verdicts to mark this minute, from the trackable rows. */
 export function rowsToMark(rows, et) {
-  return (rows || []).filter(r => (r.engine === '45DTE' ? is45Mark(et.min) : String(r.expiry) === et.ymd));
+  return (rows || []).filter(r => !collapsed(r.legs) && (r.engine === '45DTE' ? is45Mark(et.min) : String(r.expiry) === et.ymd));
+}
+
+// The same contract long and short: how scans stored a calendar before per-leg expiries
+// (16 Dec 2026). Its mark is always 0, so it is not worth a quote.
+function collapsed(legs) {
+  const net = new Map();
+  for (const l of legs || []) { const k = `${l.strike}|${l.right}|${l.expiry || ''}`; net.set(k, (net.get(k) || 0) + Number(l.qty || 0)); }
+  return net.size > 0 && [...net.values()].every(q => q === 0);
 }
 
 /** Every leg of the rows, deduped, as /api/quotes contracts. */
 export function contractsOf(rows) {
   const seen = new Set(), out = [];
   for (const r of rows || []) for (const l of r.legs || []) {
-    const k = `${r.underlying}|${r.expiry}|${l.strike}|${l.right}`;
+    const e = String(l.expiry || r.expiry);                 // a back-month leg carries its own expiry
+    const k = `${r.underlying}|${e}|${l.strike}|${l.right}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ underlying: r.underlying, expiry: String(r.expiry), strike: Number(l.strike), right: l.right });
+    out.push({ underlying: r.underlying, expiry: e, strike: Number(l.strike), right: l.right });
   }
   return out;
 }

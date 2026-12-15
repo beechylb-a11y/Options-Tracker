@@ -9,9 +9,11 @@
 // Pure functions (node-safe: explicit .js imports, no browser globals). The app's scan
 // and the Mac's timed scan (bridge/autotrack.js) both build their rows here.
 
-import { shadowLegs, shadowSig, fairNet0, fairNet45 } from './shadow.js';
+import { shadowLegs, shadowSig, fairNet0, fairNet45, riskPerCt, isTimeSpreadLegs } from './shadow.js';
 import { defaultHalfSpread } from './managed.js';
 import { scanConfidence } from './scanConfidence.js';
+import { calc45DTE } from './calc45dte.js';
+import { scanCalcInputs } from './scanInputs.js';
 import { edgeTooLow } from './edgeGate.js';
 import { gammaCheckOf } from './gammaCheck.js';
 import { gammaMoveCost, MOVE_COST_BANDS, LONG_GAMMA_STRATS } from './calc0dte.js';
@@ -22,19 +24,20 @@ const r2 = x => Math.round(x * 100) / 100;
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 
 /** Which bucket a scan result falls in: blocked / pass / trade (never 'unsized': no scan is sized). */
-export function scanCategory(result) {
+export function scanCategory(result, mode) {
   if (!result) return null;
   if (result.hardBlocker || (Array.isArray(result.blockers) && result.blockers.length)) return 'blocked';
   if (result.setup === 'No setup' || result.bestRating === 'POOR') return 'pass';
   // Minimum edge score (Dec 2026, accepted suggestion "edge"): a scan's edge score is
-  // its setup score, and under the floor it is a pass like a ticket.
-  if (edgeTooLow(result.setupScore)) return 'pass';
+  // its setup score, and under the floor it is a pass like a ticket. The 75 floor is
+  // 0DTE's; a 45DTE scan keeps the engine's own "No setup" line (edgeGate.js).
+  if (edgeTooLow(result.setupScore, mode)) return 'pass';
   return 'trade';
 }
 
 /** The headline a scan row stands for, in the ticket's words where it has them. */
-export function scanVerdict(result) {
-  const c = scanCategory(result);
+export function scanVerdict(result, mode) {
+  const c = scanCategory(result, mode);
   if (c === 'blocked') return 'Blocked';
   if (c === 'pass') return result.setup === 'No setup' ? 'No setup' : 'Pass on this one';
   return Array.isArray(result.warnings) && result.warnings.length ? 'Trade with caution' : 'Trade';
@@ -60,20 +63,36 @@ export function slotOf(at = new Date()) {
  * structure would change: ok = false, and the caller records the row model-priced.
  * @returns { legs, shift, ok }
  */
-export function snapLegs(legs, listed, spot, tolPct = 0.005) {
+export function snapLegs(legs, listed, spot, tolPct = 0.005, listedFar = null) {
   if (!listed || (!Array.isArray(listed.calls) && !Array.isArray(listed.puts))) return { legs, shift: 0, ok: true, snapped: false };
   let shift = 0;
-  const out = legs.map(l => {
-    const pool = (l.right === 'C' ? listed.calls : listed.puts) || [];
+  // A leg with its own expiry (the back month of a calendar or diagonal) snaps to that
+  // expiry's strikes when they are known.
+  const poolOf = l => { const src = l.expiry && listedFar ? listedFar : listed; return (l.right === 'C' ? src.calls : src.puts) || []; };
+  const nearest = (pool, k0) => { let best = pool[0]; for (const k of pool) if (Math.abs(k - k0) < Math.abs(best - k0)) best = k; return Number(best); };
+  let out = legs.map(l => {
+    const pool = poolOf(l);
     if (!pool.length) return l;
-    let best = pool[0];
-    for (const k of pool) if (Math.abs(k - l.strike) < Math.abs(best - l.strike)) best = k;
+    const best = nearest(pool, l.strike);
     shift = Math.max(shift, Math.abs(best - l.strike));
-    return { ...l, strike: Number(best) };
+    return { ...l, strike: best };
   });
-  // Two legs landing on the same strike and right would change the structure too.
-  const keys = out.map(l => `${l.strike}${l.right}`);
-  const collapsed = new Set(keys).size < keys.length && new Set(legs.map(l => `${l.strike}${l.right}`)).size === legs.length;
+  // A calendar is one strike on two expiries. When the two chains snap it apart, take the
+  // candidate both expiries list (nearest the engine's strike); with none it is not a calendar.
+  let calendarSplit = false;
+  const oneStrike = new Set(legs.map(l => `${l.strike}${l.right}`)).size === 1 && new Set(legs.map(l => l.expiry || '')).size > 1;
+  if (oneStrike && new Set(out.map(l => l.strike)).size > 1) {
+    const both = [...new Set(out.map(l => l.strike))].filter(k => out.every(l => poolOf(l).map(Number).includes(k)));
+    if (both.length) {
+      const k = nearest(both, legs[0].strike);
+      out = out.map(l => ({ ...l, strike: k }));
+      shift = Math.abs(k - legs[0].strike);
+    } else calendarSplit = true;
+  }
+  // Two legs landing on the same contract would change the structure too.
+  const kOf = l => `${l.strike}${l.right}${l.expiry || ''}`;
+  const keys = out.map(kOf);
+  const collapsed = calendarSplit || (new Set(keys).size < keys.length && new Set(legs.map(kOf)).size === legs.length);
   const ok = !collapsed && (!(spot > 0) || shift <= tolPct * spot);
   return { legs: ok ? out : legs, shift: r2(shift), ok, snapped: true };
 }
@@ -93,6 +112,8 @@ export function usSessionOpen(at = new Date()) {
 }
 
 export const quoteKey = (strike, right) => `${Number(strike)}|${right}`;
+/** A leg's key in a quote map: a back-month leg (its own `expiry`) is keyed with it. */
+export const legQuoteKey = l => (l.expiry ? `${Number(l.strike)}|${l.right}|${l.expiry}` : quoteKey(l.strike, l.right));
 
 /**
  * Price a structure from per-leg quotes, per share, in the shadow sign convention
@@ -110,16 +131,16 @@ export function comboFromQuotes(legs, quotes) {
   let open = 0, close = 0, mark = 0, spread = 0;
   const missing = [], legQ = [];
   for (const l of legs || []) {
-    const q = get(quoteKey(l.strike, l.right));
+    const q = get(legQuoteKey(l));
     const ask = num(q && q.ask), bid0 = num(q && q.bid);
-    if (!(ask > 0)) { missing.push(`${l.strike}${l.right}`); continue; }
+    if (!(ask > 0)) { missing.push(`${l.strike}${l.right}${l.expiry ? '@' + l.expiry : ''}`); continue; }
     const bid = bid0 != null && bid0 >= 0 && bid0 <= ask ? bid0 : 0;
     const mid = (bid + ask) / 2;
     open += l.qty > 0 ? -l.qty * ask : -l.qty * bid;
     close += l.qty > 0 ? l.qty * bid : l.qty * ask;
     mark += l.qty * mid;
     spread += Math.abs(l.qty) * (ask - bid);
-    legQ.push({ strike: l.strike, right: l.right, bid, ask });
+    legQ.push({ strike: l.strike, right: l.right, ...(l.expiry ? { expiry: l.expiry } : {}), bid, ask });
   }
   if (missing.length || !legs || !legs.length) return { ok: false, missing };
   return { ok: true, open: r2(open), close: r2(close), mid: r2(-mark), mark: r2(mark), spread: r2(spread), halfSpread: r2(spread / 2), legs: legQ, missing };
@@ -133,16 +154,68 @@ function safeGammaCheck(o) {
  * TWS greeks for a scan's legs (Dec 2026): /api/option-greeks' answer → the net and
  * per-leg rows gammaCheckOf reads. null unless TWS gave a net gamma and theta.
  */
-export function twsGreeksOf(d) {
+export function twsGreeksOf(d, { anyNet = false } = {}) {
   if (!d || d.error || !d.net) return null;
   const g = Number(d.net.gamma), th = Number(d.net.theta);
-  if (!Number.isFinite(g) || !Number.isFinite(th) || g === 0 || th === 0) return null;
+  if (!Number.isFinite(g) || !Number.isFinite(th)) return null;
+  // A whole structure with a net gamma or theta of exactly 0 is TWS not answering; one
+  // expiry's share of a two-expiry structure (anyNet) is judged on the sum instead.
+  if (!anyNet && (g === 0 || th === 0)) return null;
   const legRows = (Array.isArray(d.legs) ? d.legs : []).filter(l => l && l.greeks && Number.isFinite(Number(l.greeks.delta)))
     .map(l => ({ strike: Number(l.strike), right: String(l.right || '').toUpperCase(), qty: l.qty ?? null,
-      iv: l.greeks.iv ?? null, gamma: l.greeks.gamma ?? null, theta: l.greeks.theta ?? null,
+      iv: l.greeks.iv ?? null, delta: l.greeks.delta ?? null, gamma: l.greeks.gamma ?? null, theta: l.greeks.theta ?? null,
       optPrice: l.greeks.optPrice ?? null, tickType: l.greeks.tickType ?? null }));
   return { net: { delta: Number(d.net.delta), gamma: g, theta: th, vega: Number(d.net.vega) }, legRows,
     source: d.greekSource || null, dataType: d.dataType || null, asOf: d.asOf || null };
+}
+
+/** The greeks of a structure asked one expiry at a time: the nets added, the leg rows joined. null if any part is missing. */
+export function sumGreeks(parts) {
+  if (!Array.isArray(parts) || !parts.length || parts.some(x => !x || !x.net)) return null;
+  if (parts.length === 1) return parts[0];
+  const add = k => { const v = parts.map(x => Number(x.net[k])); return v.every(Number.isFinite) ? v.reduce((a, b) => a + b, 0) : NaN; };
+  const net = { delta: add('delta'), gamma: add('gamma'), theta: add('theta'), vega: add('vega') };
+  if (!Number.isFinite(net.gamma) || !Number.isFinite(net.theta) || net.theta === 0) return null;
+  return { net, legRows: parts.flatMap(x => x.legRows || []), source: parts[0].source, dataType: parts[0].dataType, asOf: parts[0].asOf };
+}
+
+/**
+ * The 45DTE score with TWS greeks (16 Dec 2026). A scan runs the engine with no theta
+ * and no buying power, so "theta efficiency" scores a neutral 8 of 15 on every scan.
+ * With the structure's theta from TWS and its max loss at the quoted entry as the
+ * buying power, the engine is run again on the same inputs. The result is recorded
+ * BESIDE the scan's own verdict (inputs.withGreeks), not in place of it: the app's
+ * scans fetch no greeks, so the verdict and edge_score stay on the one scale every
+ * other row is on, and the two scores can be compared once they settle.
+ * @returns { setupScore, setup, tEff, tEffPts, theta, vega, delta, bpr, category, blockers, pMaxLoss, source } or null
+ */
+export function score45WithGreeks({ item, legs, entryNet, strategy, dte, greeks }) {
+  if (!greeks || !greeks.net || !item || !item.result) return null;
+  const bpr = riskPerCt({ legs, entry_net: entryNet });
+  if (!(bpr > 0)) return null;
+  // Outer-wing deltas for the skew-aware tail, single-expiry structures only.
+  let wingDeltas;
+  if (!isTimeSpreadLegs(legs) && Array.isArray(greeks.legRows) && greeks.legRows.length) {
+    const ks = legs.map(l => l.strike), lo = Math.min(...ks), hi = Math.max(...ks);
+    const dOf = k => { const r = greeks.legRows.find(x => x.strike === k && Number.isFinite(Number(x.delta))); return r ? Math.abs(Number(r.delta)) : null; };
+    const lower = dOf(lo), upper = dOf(hi);
+    if (lower != null || upper != null) wingDeltas = { lowerAbsDelta: lower, upperAbsDelta: upper };
+  }
+  let r;
+  try {
+    r = calc45DTE({ ...scanCalcInputs('45dte', item.underlying, item.data || {}), dte: Math.max(1, Math.round(dte || 45)),
+      theta: greeks.net.theta, vega: Number.isFinite(greeks.net.vega) ? greeks.net.vega : 0,
+      delta: Number.isFinite(greeks.net.delta) ? greeks.net.delta : 0, bpr, overrideStrategy: strategy || null,
+      ...(wingDeltas ? { wingDeltas } : {}) });
+  } catch (e) { return null; }
+  if (!r || !Number.isFinite(r.setupScore)) return null;
+  const te = (r.criteria || []).find(c => /^Theta efficiency/.test(c.label));
+  return { setupScore: r.setupScore, setup: r.setup || null, tEff: +(greeks.net.theta / bpr).toFixed(5), tEffPts: te ? te.pts : null,
+    theta: +Number(greeks.net.theta).toFixed(2), vega: Number.isFinite(greeks.net.vega) ? +greeks.net.vega.toFixed(2) : null,
+    delta: Number.isFinite(greeks.net.delta) ? +greeks.net.delta.toFixed(2) : null, bpr,
+    category: scanCategory(r, '45dte'), blockers: scanBlockers(r),
+    pMaxLoss: r.pMaxLoss != null && Number.isFinite(r.pMaxLoss) ? +Number(r.pMaxLoss).toFixed(4) : null,
+    source: greeks.source || null, dataType: greeks.dataType || null };
 }
 
 /**
@@ -156,7 +229,7 @@ export function twsGreeksOf(d) {
  * @param o.source    SCAN_SOURCE.auto | .app
  * @param o.scanAt    Date / ISO of the scan
  * @param o.rank, o.of   place in the scan's ranking
- * @param o.greeks    twsGreeksOf() for these legs, or null (0DTE only)
+ * @param o.greeks    twsGreeksOf() / sumGreeks() for these legs, or null
  * @returns payload, or null when the result has no legs or no price
  */
 export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote, source, scanAt = new Date(), rank = null, of = null,
@@ -170,14 +243,14 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
   if (!legs.length || !(price > 0) || !expiry || !session || !session.dateISO) return null;
   const at = new Date(scanAt);
   const slot = slotOf(at);
-  const category = scanCategory(result);
+  const category = scanCategory(result, mode);
   const blockers = scanBlockers(result);
   const iv = num(data.iv);
   const days = num(dte) || 45;
   const q = quote && quote.ok ? quote : null;
   const halfSpread = q ? q.halfSpread : defaultHalfSpread(legs, item.underlying, price);
   const fair = is0 ? fairNet0(legs, price, result.emRemaining || (result.pMaxLossBasis && result.pMaxLossBasis.sigma) || 0)
-    : fairNet45(legs, price, iv, days, item.underlying);
+    : fairNet45(legs, price, iv, days, item.underlying, expiry);
   // A quoted entry is the natural price (what opening at the touch got); the model
   // entry is fair less half the spread — the same footing, so the two compare.
   const entryNet = q ? q.open : fair != null ? r2(fair - halfSpread) : null;
@@ -235,10 +308,14 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
       if (mc && Number.isFinite(mc.costDay)) moveCost = +mc.costDay.toFixed(3);
     }
   }
+  if (!is0 && greeks && greeks.net) {
+    const wg = score45WithGreeks({ item, legs, entryNet, strategy, dte: days, greeks });
+    if (wg) inputs.withGreeks = wg;
+  }
   const v = {
     account: account || '', engine: is0 ? '0DTE' : '45DTE', sessionDate: session.dateISO,
     underlying: item.underlying, strategy, legs, expiry, spot: price,
-    category, verdict: scanVerdict(result), blockers: blockers.join('; ') || null,
+    category, verdict: scanVerdict(result, mode), blockers: blockers.join('; ') || null,
     edgeScore: num(result.setupScore), ev: null, kellyUsd: null, contracts: null,
     entryNet: entryNet != null && Number.isFinite(entryNet) ? entryNet : null,
     entrySource: q ? 'quote' : 'model',

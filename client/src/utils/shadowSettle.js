@@ -7,7 +7,7 @@
 // Runs quietly when the Decision Engine opens and on demand from Analytics. Nothing
 // is guessed: a record whose bars cannot be found stays pending for the next pass.
 import { api } from './api';
-import { closeOn, expiryPassed, pnlAtExpiry } from '../engine/shadow';
+import { closeOn, expiryPassed, pnlAtExpiry, isTimeSpreadLegs, isCollapsedLegs } from '../engine/shadow';
 import { managed0, managed45, commissionPerCt } from '../engine/managed';
 import { learnFrom } from '../engine/learn';
 
@@ -33,7 +33,11 @@ export async function settleShadows(account, { bridgeUrl, now = new Date() } = {
   let rows;
   try { rows = await api.getShadow(account, { unsettled: true }); } catch (e) { return { settled: 0, pending: 0, error: e.message }; }
   rows = rows || [];
-  const heldDue = rows.filter(r => !r.settled_at && r.expiry && expiryPassed(String(r.expiry), now));
+  // Calendars and diagonals have no payoff at one expiry, and a calendar stored as the
+  // same contract twice (scans before 16 Dec 2026) has none at all: neither is settled
+  // on the close. Their outcome is the real-mark track.
+  const onePayoff = r => { const l = Array.isArray(r.legs) ? r.legs : []; return !isTimeSpreadLegs(l) && !isCollapsedLegs(l); };
+  const heldDue = rows.filter(r => !r.settled_at && r.expiry && expiryPassed(String(r.expiry), now) && onePayoff(r));
   const man0Due = rows.filter(r => !r.managed_at && r.engine === '0DTE' && r.expiry && expiryPassed(String(r.expiry), now));
   const man45 = rows.filter(r => !r.managed_at && r.engine === '45DTE');
   // Step 4 (Oct 2026): strike distance × exit from each 0DTE session (engine/learn.js).
