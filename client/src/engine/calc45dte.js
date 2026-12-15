@@ -27,6 +27,10 @@ export function termBiasFromIV(front, back) {
 }
 const TERM_BIASES = ['contango', 'flat', 'backwardation'];
 
+// Wing width of a 45DTE iron condor and credit spread, as a share of the expected move
+// to expiry (see the strike engine below).
+export const WING_45 = 0.5;
+
 function degrade(r) { const o=['EXCELLENT','GOOD','MARGINAL','POOR']; return o[Math.min(o.indexOf(r)+1,3)]; }
 
 // Assumed capture fractions (share of max profit / max risk) before any measured
@@ -179,7 +183,15 @@ export function calc45DTE(inputs) {
     // each leg on its own gave 698/711/813/826-style condors whose sides could differ
     // by a strike; TWS only recognises an iron condor when the wings match, and lists
     // anything else as a custom combo. (Oct 2026.)
-    const W = Math.max(strikeStep45, R(sdFull - sd80));
+    //
+    // Wings are half the expected move wide (16 Dec 2026). They were a fifth of it on
+    // the condor (0.8 → 1.0 SD) and three-tenths on the credit spread (0.5 → 0.8 SD).
+    // On 217,252 real-quote trades, Dec 2021–Nov 2026, the narrow wings cost the most to
+    // fill for the risk they carry: a 20-delta condor made −0.094R at the touch on 0.2
+    // wings against −0.040R on 0.5 (bid-ask 4.4% of max loss against 1.6%), and nothing
+    // differently at mid. Max loss per contract grows with the wing, so the sizing
+    // below comes out at fewer contracts. (claude/45dte-strike-width-backtest-dec2026.md)
+    const W = Math.max(strikeStep45, R(sdFull * WING_45));
     if (legStrat === 'Iron Condor - Normal') {
       const sp = R(p - sd80), sc = R(p + sd80);
       legs = [{label:'Long put',strike:sp - W},{label:'Short put',strike:sp},{label:'Short call',strike:sc},{label:'Long call',strike:sc + W}];
@@ -187,7 +199,9 @@ export function calc45DTE(inputs) {
       const b = R(p), wf = Math.max(strikeStep45, R(sd80));
       legs = [{label:'Long put (wing)',strike:b - wf},{label:'Short put (body)',strike:b},{label:'Short call (body)',strike:b},{label:'Long call (wing)',strike:b + wf}];
     } else if (legStrat === 'Credit spread') {
-      legs = isBull||!isBear ? [leg('Short put',p-sd50),leg('Long put',p-sd80)] : [leg('Short call',p+sd50),leg('Long call',p+sd80)];
+      // The long sits one wing from the ROUNDED short, like the condor's.
+      const ss = isBull||!isBear ? R(p - sd50) : R(p + sd50);
+      legs = isBull||!isBear ? [{label:'Short put',strike:ss},{label:'Long put',strike:ss - W}] : [{label:'Short call',strike:ss},{label:'Long call',strike:ss + W}];
     } else if (legStrat === 'Bull call spread') {
       legs = [leg('Long call',p),leg('Short call',p+sd50)];
     } else if (legStrat === 'Bear put spread') {
