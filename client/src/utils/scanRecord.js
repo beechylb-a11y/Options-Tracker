@@ -9,9 +9,9 @@
 // Node-safe: no browser globals, explicit .js imports, fetch injected.
 
 import { tradingSession } from '../engine/session.js';
-import { nearestExpiry, addDaysYmd, dteBetween, fridaysFrom } from './expiries.js';
-import { shadowLegs } from '../engine/shadow.js';
-import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen, twsGreeksOf } from '../engine/scanShadow.js';
+import { nearestExpiry, addDaysYmd, dteBetween, fridaysFrom, timeSpreadDefaults } from './expiries.js';
+import { shadowLegs, withLegExpiries } from '../engine/shadow.js';
+import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen, twsGreeksOf, sumGreeks } from '../engine/scanShadow.js';
 
 const HDR = { 'ngrok-skip-browser-warning': '1' };
 
@@ -45,9 +45,14 @@ export async function fetchQuotes({ bridgeUrl, contracts, fetchImpl = fetch, ms 
 
 /** The quote map for one underlying and expiry, keyed the way comboFromQuotes reads it. */
 export function quotesFor(map, underlying, expiry) {
-  const pre = `${underlying}|${expiry}|`;
+  const pre = `${underlying}|${expiry}|`, und = `${underlying}|`;
   const m = new Map();
-  for (const [k, q] of map) if (k.startsWith(pre)) m.set(k.slice(pre.length), q);
+  for (const [k, q] of map) {
+    if (k.startsWith(pre)) m.set(k.slice(pre.length), q);
+    // Every expiry of the underlying, keyed strike|right|expiry: where a back-month leg
+    // (a calendar's or diagonal's long) finds its quote (legQuoteKey).
+    if (k.startsWith(und)) { const [, e, strike, right] = k.split('|'); m.set(`${strike}|${right}|${e}`, q); }
+  }
   return m;
 }
 
@@ -58,8 +63,10 @@ export function quotesFor(map, underlying, expiry) {
  * @param o.bridgeUrl  bridge base URL ('' → rows are model-priced)
  * @param o.post       async (payload) => any — writes one shadow row
  * @param o.source     'scan-app' | 'scan-auto'
- * @param o.greeks     0DTE: also ask TWS for each structure's greeks (autotrack, Dec 2026),
- *                     best-ranked first, within greeksBudgetMs; the rest keep the modelled check
+ * @param o.greeks     also ask TWS for each structure's greeks (autotrack, Dec 2026),
+ *                     best-ranked first, within greeksBudgetMs. 0DTE: the gamma check runs on
+ *                     them (the rest keep the modelled one). 45DTE: the score with theta
+ *                     efficiency is recorded beside the scan's own (inputs.withGreeks)
  * @returns { rows, recorded, failed, quoted, duplicates, greeks, errors[] }
  */
 export async function recordScanResults({ mode, results, bridgeUrl = '', post, source, account = '', scanAt = new Date(),
@@ -76,7 +83,9 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
   const errors = [];
   const plans = [];
   for (const item of items) {
-    let expiry = todayYmd, dte = null;
+    let expiry = todayYmd, dte = null, far = null;
+    const strat = item.result.legStrat || item.result.bestStrat || '';
+    const timeSpread = !is0 && /calendar|diagonal/i.test(strat);
     if (!is0) {
       // 45DTE trades one listed expiry: the one nearest today + 45, as the ticket picks it.
       let list = null;
@@ -84,16 +93,32 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
         const c = await getJson(fetchImpl, `${bridgeUrl}/api/option-chain?underlying=${encodeURIComponent(item.underlying)}`, 20000);
         if (!c.error && Array.isArray(c.expirations)) list = c.expirations;
       }
-      expiry = nearestExpiry(list && list.length ? list : fridaysFrom(todayYmd), todayYmd, addDaysYmd(todayYmd, 45), 1) || addDaysYmd(todayYmd, 45);
+      const exps = list && list.length ? list : fridaysFrom(todayYmd);
+      expiry = nearestExpiry(exps, todayYmd, addDaysYmd(todayYmd, 45), 1) || addDaysYmd(todayYmd, 45);
+      // A calendar or diagonal trades two expiries (Dec 2026): the short on the 45-day
+      // one, the long about a month later (six weeks for a diagonal) — the ticket's own
+      // defaults. Recorded on one expiry, a calendar was the same contract long and
+      // short: a mark of 0 for ever.
+      if (timeSpread) {
+        const ts = timeSpreadDefaults(strat, 45, exps, todayYmd);
+        if (ts.near && ts.far) { expiry = ts.near; far = ts.far; }
+        else { errors.push(`${item.underlying}: no later expiry listed for the ${strat.toLowerCase()}`); continue; }
+      }
       dte = dteBetween(todayYmd, expiry);
     }
     let legs = shadowLegs(item.result.legs);
+    if (far) {
+      if (legs.length !== item.result.legs.length) { errors.push(`${item.underlying}: ${strat.toLowerCase()} legs not readable`); continue; }
+      legs = withLegExpiries(legs, item.result.legs, { near: expiry, far });
+    }
     let snap = null;
     if (bridgeUrl && fetchImpl) {
-      const ls = await getJson(fetchImpl, `${bridgeUrl}/api/listed-strikes?underlying=${encodeURIComponent(item.underlying)}&expiry=${expiry}`, 35000);
-      if (!ls.error) { snap = snapLegs(legs, ls, Number(item.data.price)); legs = snap.legs; }
+      const strikesOf = e => getJson(fetchImpl, `${bridgeUrl}/api/listed-strikes?underlying=${encodeURIComponent(item.underlying)}&expiry=${e}`, 35000);
+      const ls = await strikesOf(expiry);
+      const lsFar = far ? await strikesOf(far) : null;
+      if (!ls.error && !(lsFar && lsFar.error)) { snap = snapLegs(legs, ls, Number(item.data.price), 0.005, lsFar); legs = snap.legs; }
     }
-    plans.push({ item, expiry, dte, legs, snap, rank: ranked.indexOf(item) + 1 });
+    plans.push({ item, expiry, far, dte, legs, snap, rank: ranked.indexOf(item) + 1 });
   }
   // One quote request for the whole scan, legs deduped.
   let qmap = new Map(), quoteErr = null;
@@ -102,8 +127,9 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
     for (const p of plans) {
       if (p.snap && !p.snap.ok) continue;               // structure would change: don't quote it
       for (const l of p.legs) {
-        const k = `${p.item.underlying}|${p.expiry}|${l.strike}|${l.right}`;
-        if (!seen.has(k)) { seen.add(k); contracts.push({ underlying: p.item.underlying, expiry: p.expiry, strike: l.strike, right: l.right }); }
+        const e = l.expiry || p.expiry;
+        const k = `${p.item.underlying}|${e}|${l.strike}|${l.right}`;
+        if (!seen.has(k)) { seen.add(k); contracts.push({ underlying: p.item.underlying, expiry: e, strike: l.strike, right: l.right }); }
       }
     }
     const fq = await fetchQuotes({ bridgeUrl, contracts, fetchImpl });
@@ -115,15 +141,23 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
   // type), best-ranked first, stopping at the budget. A miss leaves the modelled check.
   const greekMap = new Map();
   let greeksAsked = 0;
-  if (greeks && is0 && bridgeUrl && fetchImpl && plans.length) {
+  // 45DTE too (16 Dec 2026): theta and the structure's max loss give the theta
+  // efficiency the 45DTE score otherwise fills with a neutral 8 of 15. Two expiries are
+  // asked one at a time (the route takes one) and summed.
+  if (greeks && bridgeUrl && fetchImpl && plans.length) {
     const t0 = Date.now();
     for (const p of [...plans].sort((a, b) => a.rank - b.rank)) {
       if (p.snap && !p.snap.ok) continue;
       if (Date.now() - t0 > greeksBudgetMs) { errors.push(`greeks: budget reached after ${greeksAsked} of ${plans.length}`); break; }
       greeksAsked++;
-      const legs = p.legs.map(l => ({ strike: l.strike, right: l.right, qty: l.qty }));
-      const d = await getJson(fetchImpl, `${bridgeUrl}/api/option-greeks?underlying=${encodeURIComponent(p.item.underlying)}&expiry=${p.expiry}&legs=${encodeURIComponent(JSON.stringify(legs))}`, 30000);
-      const g = twsGreeksOf(d);
+      const byExp = new Map();
+      for (const l of p.legs) { const e = l.expiry || p.expiry; if (!byExp.has(e)) byExp.set(e, []); byExp.get(e).push({ strike: l.strike, right: l.right, qty: l.qty }); }
+      const parts = [];
+      for (const [e, legs] of byExp) {
+        const d = await getJson(fetchImpl, `${bridgeUrl}/api/option-greeks?underlying=${encodeURIComponent(p.item.underlying)}&expiry=${e}&legs=${encodeURIComponent(JSON.stringify(legs))}`, 30000);
+        parts.push(twsGreeksOf(d, { anyNet: byExp.size > 1 }));
+      }
+      const g = sumGreeks(parts);
       if (g) greekMap.set(p, g);
     }
   }

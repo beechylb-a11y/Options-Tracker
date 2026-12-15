@@ -13,6 +13,7 @@
 //   MoreMenu       the secondary actions behind ⋯, so Log trade is the one button.
 
 import React, { useState } from 'react';
+import { pmlBlank } from '../engine/pmlBlank';
 import { MoreHorizontal, Clock } from 'lucide-react';
 import { normalisePosition, targetToPrice, stopToPrice, pnlAt } from '../utils/ticketMath';
 import { alpha } from '../utils/theme';
@@ -60,18 +61,20 @@ function Tile({ k, v, sub, col, pct, testid, title }) {
 
 /**
  * @param ev        $ for the ticket's contracts, null until sized
- * @param pml       0..1, null without greeks
+ * @param pml       0..1, null when the engine does not compute it (see pmlBlank)
+ * @param strategy  names why a null pml is blank
  * @param pop       % (0..100), null until entered
  * @param kellyCt   contracts Kelly sizes; kellyDollar its $
  */
-export function EdgeRow({ ev, pml, pop, kellyCt, kellyDollar, needsSizing }) {
+export function EdgeRow({ ev, pml, pop, kellyCt, kellyDollar, needsSizing, strategy }) {
+  const blank = pml == null ? pmlBlank(strategy) : null;
   const pmlCol = pml == null ? C.grey : pml <= 0.15 ? C.green : pml <= 0.30 ? C.amber : C.red;
   return (
     <div data-testid="edge-row" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
       <Tile testid="edge-ev" k={METRIC.ev} v={needsSizing || ev == null ? 'needs sizing' : money(ev)} col={needsSizing || ev == null ? C.amber : ev > 0 ? C.green : C.red}
         sub={needsSizing ? 'enter win, risk, POP' : 'after commission'} />
-      <Tile testid="edge-pml" k={METRIC.pml} v={pml == null ? 'no greeks' : `${(pml * 100).toFixed(1)}%`} col={pmlCol} pct={pml == null ? null : pml / 0.4 * 100}
-        sub="beyond a wing" />
+      <Tile testid="edge-pml" k={METRIC.pml} v={blank ? blank.v : `${(pml * 100).toFixed(1)}%`} col={pmlCol} pct={pml == null ? null : pml / 0.4 * 100}
+        sub={blank ? blank.sub : 'beyond a wing'} title={blank ? blank.title : undefined} />
       <Tile testid="edge-pop" k={METRIC.pop} v={pop == null ? '—' : `${Math.round(pop)}%`} col={pop == null ? C.grey : pop >= 60 ? C.green : pop >= 45 ? C.amber : C.red} pct={pop}
         sub="any profit at expiry" />
       <Tile testid="edge-kelly" k={METRIC.kelly} v={needsSizing ? '—' : !(kellyDollar > 0) ? 'no edge' : `${kellyCt} ct`} col={needsSizing ? C.grey : kellyDollar > 0 ? C.text : 'var(--c-e3833c)'}

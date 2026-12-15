@@ -13,7 +13,7 @@
 // does not keep for expired contracts.
 
 import { bsPrice, RATE, divYieldOf } from './payoffCurve.js';
-import { valueAtExpiry } from './shadow.js';
+import { valueAtExpiry, isTimeSpreadLegs, isCollapsedLegs } from './shadow.js';
 import { exitRuleFor, STOP_LOSS_PCT } from './data.js';
 import { DEFAULT_COMMISSION } from '../utils/commission.js';
 import { exit0 } from './rules0.js';
@@ -55,6 +55,9 @@ export function value45(legs, S, T, ivPct, underlying) {
 
 /** Best case held to expiry, per share (for 'max'-basis targets). */
 export function maxProfitPS(legs, entryNet) {
+  // Two expiries have no expiry payoff to take a maximum of: a 'max'-basis target on a
+  // diagonal falls back to the debit paid, the calendar's own basis.
+  if (new Set((legs || []).map(l => l.expiry || '')).size > 1) return Math.abs(entryNet);
   const ks = legs.map(l => l.strike);
   const pts = [Math.min(...ks) * 0.5, ...ks, Math.max(...ks) * 1.5];
   return Math.max(...pts.map(S => valueAtExpiry(legs, S) + entryNet));
@@ -155,6 +158,9 @@ export function managed45(row, dailyBars, now = new Date()) {
   const entry = Number(row.entry_net);
   const iv = Number((row.inputs || {}).iv);
   if (!legs.length || !Number.isFinite(entry) || !(iv > 0)) return null;
+  // Two expiries (or the same contract twice, as scans stored calendars before Dec 2026):
+  // one flat IV cannot price them. Their outcome is the real-mark track alone.
+  if (isTimeSpreadLegs(legs) || isCollapsedLegs(legs)) return null;
   const exp = String(row.expiry);
   const expD = new Date(+exp.slice(0, 4), +exp.slice(4, 6) - 1, +exp.slice(6, 8));
   const rule = exitRuleFor('45DTE', row.strategy);

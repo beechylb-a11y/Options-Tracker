@@ -15,7 +15,7 @@ import { MOVE_COST_BANDS, GAMMA_RULER_LIVE } from './calc0dte.js';
 import { STRATEGY_CASH_TYPE } from './data.js';
 import { learnSuggestions, fmtTot, THIN_DAYS } from './learn.js';
 import { EDGE_SETUP_WEIGHT, EDGE_SIZING, blendEdge } from './edgeScore.js';
-import { EDGE_PASS_BELOW } from './edgeGate.js';
+import { EDGE_PASS_BELOW, edgeTooLow } from './edgeGate.js';
 import { sessionMeanTest, wildClusterTest, sessionsNeeded, iccOf, walkForward, bootShare } from './gateStats.js';
 
 /** A verdict's setup score (before pricing), or NaN when only a priced composite is on the row. */
@@ -135,7 +135,7 @@ export function weightingTest(outs, { n = WEIGHT_N, sessions = WEIGHT_SESSIONS, 
   res.holds = !res.same && res.late.best - res.late.current >= WEIGHT_MIN_GAIN && res.early.best > res.early.current && res.bootShare >= WEIGHT_BOOT_SHARE;
   // Pass floor on the winning blend, chosen on the earlier sessions by total R, checked on the latest third.
   const blendOf = (o, c) => blendEdge(edgePartsOf(o.row), c.w, c.variant);
-  const today = o => Number(edgePartsOf(o.row).setup) >= EDGE_PASS_BELOW;
+  const today = o => !edgeTooLow(Number(edgePartsOf(o.row).setup), o.row.engine);
   const tot = list => list.reduce((a, o) => a + o.R, 0);
   let floor = null;
   for (const t of [0, 30, 40, 45, 50, 55, 60, 65, 70, 75, 80]) {
@@ -333,7 +333,12 @@ export function suggestions(rows, { outcome = 'managed' } = {}) {
   // first floor (75) was found on the setup scores and then applied to composites,
   // which rarely reach 75. Test on the setup score only: scans, unpriced tickets, and
   // priced tickets that record inputs.setupScore. The engine's floor reads it too.
-  const scored = settled.filter(o => Number.isFinite(setupScoreOf(o.row)));
+  // 0DTE only (16 Dec 2026): the floor is 0DTE's, and the 45DTE setup score is another
+  // scale. 45DTE setups wait for settled evidence of their own.
+  const scoredAll = settled.filter(o => Number.isFinite(setupScoreOf(o.row)));
+  const scored = scoredAll.filter(o => o.row.engine !== '45DTE');
+  const scored45 = scoredAll.filter(o => o.row.engine === '45DTE');
+  if (scored45.length < SUGGEST_N) waiting.push({ what: 'Minimum setup score, 45DTE (no floor yet)', n: scored45.length });
   if (scored.length >= SUGGEST_N) {
     // Judged against the live floor (EDGE_PASS_BELOW, since PR #27/#28), with "no floor" beside it.
     const t = thresholdTest(scored, { candidates: [0, 40, 50, 55, 60, 65, 70, 75, 80], current: EDGE_PASS_BELOW,

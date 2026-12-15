@@ -44,7 +44,38 @@ export function shadowLegs(legs) {
   }).filter(l => l.right && Number.isFinite(l.strike));
 }
 
-export const legsKey = legs => legs.map(l => `${l.qty > 0 ? '+' : ''}${l.qty}${l.strike}${l.right}`).join(' ');
+// A leg on another expiry than its row (the back month of a calendar or diagonal)
+// carries its own `expiry` (YYYYMMDD); every other leg trades the row's. (Dec 2026.)
+export const legsKey = legs => legs.map(l => `${l.qty > 0 ? '+' : ''}${l.qty}${l.strike}${l.right}${l.expiry ? '@' + l.expiry : ''}`).join(' ');
+
+/** Legs on more than one expiry: a calendar or diagonal. No single expiry payoff. */
+export function isTimeSpreadLegs(legs, rowExpiry = null) {
+  const set = new Set((legs || []).map(l => String(l.expiry || rowExpiry || '')));
+  return set.size > 1;
+}
+
+/**
+ * Legs that cancel to nothing: the same contract long and short. Until 16 Dec 2026 a
+ * scan's calendar was stored this way (no per-leg expiry), so its mark was always 0
+ * and its "outcome" was the bid-ask spread. Such rows are never settled or scored.
+ */
+export function isCollapsedLegs(legs) {
+  const net = new Map();
+  for (const l of legs || []) {
+    const k = `${l.strike}|${l.right}|${l.expiry || ''}`;
+    net.set(k, (net.get(k) || 0) + Number(l.qty || 0));
+  }
+  return net.size > 0 && [...net.values()].every(q => q === 0);
+}
+
+/** Give the back-month legs of a time spread their expiry. `engineLegs` are the engine's ({ label, strike }), in the same order as `legs`. */
+export function withLegExpiries(legs, engineLegs, { near, far } = {}) {
+  if (!far || !near || far === near) return legs;
+  return legs.map((l, i) => {
+    const lb = String((engineLegs[i] && engineLegs[i].label) || '').toLowerCase();
+    return /back|far|long-dated/.test(lb) ? { ...l, expiry: String(far) } : l;
+  });
+}
 
 /** Value of the legs at expiry for underlying S, per share (signed: what you hold). */
 export function valueAtExpiry(legs, S) {
@@ -68,9 +99,12 @@ export function fairNet0(legs, S, sd) {
 }
 
 /** 45DTE fair entry, Black-Scholes at the ticket IV. + credit / − debit. */
-export function fairNet45(legs, S, ivPct, dte, underlying) {
+export function fairNet45(legs, S, ivPct, dte, underlying, rowExpiry = null) {
   if (!(S > 0) || !(ivPct > 0) || !(dte > 0) || !legs.length) return null;
-  const v = legs.reduce((a, l) => a + l.qty * bsPrice(S, l.strike, dte / 365, ivPct / 100, l.right, RATE, divYieldOf(underlying)), 0);
+  // A back-month leg runs its own days: the row's DTE plus the gap between the expiries.
+  const utc = e => Date.UTC(+String(e).slice(0, 4), +String(e).slice(4, 6) - 1, +String(e).slice(6, 8));
+  const daysOf = l => (l.expiry && rowExpiry ? dte + Math.round((utc(l.expiry) - utc(rowExpiry)) / 86400000) : dte);
+  const v = legs.reduce((a, l) => a + l.qty * bsPrice(S, l.strike, Math.max(1, daysOf(l)) / 365, ivPct / 100, l.right, RATE, divYieldOf(underlying)), 0);
   return Math.round(-v * 100) / 100;
 }
 
@@ -108,6 +142,10 @@ export function expiryPassed(expiry, now = new Date()) {
 /** Worst case per contract held to expiry, from the legs and entry; null if unbounded. */
 export function maxLossPerCt(legs, entryNet) {
   if (!Array.isArray(legs) || !legs.length || !Number.isFinite(entryNet)) return null;
+  if (isCollapsedLegs(legs)) return null;
+  // Two expiries: a long calendar or diagonal can lose its debit and no more (the long
+  // back-month leg always covers the short). A credit one has no simple floor.
+  if (isTimeSpreadLegs(legs)) return entryNet < 0 ? Math.round(-entryNet * 100 * 100) / 100 : null;
   const ks = legs.map(l => l.strike);
   const hi = Math.max(...ks), lo = Math.min(...ks);
   const pts = [0, lo, ...ks, hi, hi * 2, hi * 4];
