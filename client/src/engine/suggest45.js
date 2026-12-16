@@ -16,6 +16,7 @@
 
 import { outcomeOf } from './calibration.js';
 import { isTimeSpreadLegs, isCollapsedLegs, maxLossPerCt } from './shadow.js';
+import { WING_45 } from './calc45dte.js';
 
 export const CAND45_N = 60;             // settled 45DTE verdicts a candidate needs
 export const CAND45_TEST_DAYS = 8;      // trading days the latest third must span
@@ -115,30 +116,45 @@ export function testCandidate(c, outs, { boot = CAND45_BOOT, seed = 45 } = {}) {
 // outcome says so: a cheaper fill is not a reason to risk five times the capital.
 export const WING_PAIRS_N = 40;        // paired fill-cost readings before it reports
 export const WING_PAIR_DAYS = 8;
-export const WING_FACTOR_TEXT = 'twice as wide';
 
-/** Paired wing readings on rows that carry one. */
+/** Paired wing readings on rows that carry them, one entry per arm. A delayed or frozen
+ *  quote is dropped: its market is wider and staler than the one an order would meet. */
 export function wingPairs(rows) {
-  return (rows || []).map(r => {
+  const out = [];
+  for (const r of rows || []) {
     const w = r && r.inputs && r.inputs.wingTest;
-    if (!w || !w.base || !w.alt || !Number.isFinite(w.dSpread)) return null;
-    return { row: r, factor: w.alt.factor, dSpread: w.dSpread, dRisk: Number.isFinite(w.dRisk) ? w.dRisk : null,
-      basePct: w.base.spreadPct, altPct: w.alt.spreadPct };
-  }).filter(Boolean);
+    if (!w || !w.base || w.base.delayed || w.base.frozen) continue;
+    const arms = Array.isArray(w.arms) ? w.arms : w.alt ? [{ ...w.alt, dSpread: w.dSpread, dRisk: w.dRisk }] : [];
+    for (const a of arms) {
+      if (!a || a.delayed || a.frozen || !Number.isFinite(a.dSpread)) continue;
+      out.push({ row: r, factor: a.factor, dSpread: a.dSpread, dRisk: Number.isFinite(a.dRisk) ? a.dRisk : null,
+        basePct: w.base.spreadPct, armPct: a.spreadPct });
+    }
+  }
+  return out;
 }
 
-/** What the wider wing costs and saves, per contract, and the outcome once there is one. */
+const med = xs => { const s = [...xs].sort((a, b) => a - b); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
+
+/** Each shadowed wing against the one the engine trades, in dollars per contract. */
 export function wingReport(rows) {
-  const pairs = wingPairs(rows);
-  const days = new Set(pairs.map(p => String(p.row.session_date))).size;
-  if (pairs.length < WING_PAIRS_N || days < WING_PAIR_DAYS) return { ready: false, n: pairs.length, days, need: WING_PAIRS_N };
-  const med = xs => { const s = [...xs].sort((a, b) => a - b); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
-  const saving = -med(pairs.map(p => p.dSpread));                 // a lower spread is a saving
-  const extra = med(pairs.filter(p => p.dRisk != null).map(p => p.dRisk));
-  const outs = pairs.map(p => outcomeOf(p.row, 'real')).filter(o => o && Number.isFinite(o.R));
-  return { ready: true, n: pairs.length, days, factor: pairs[0].factor, saving: +saving.toFixed(2),
-    extra: Number.isFinite(extra) ? Math.round(extra) : null, settled: outs.length };
+  const all = wingPairs(rows);
+  const byFactor = new Map();
+  for (const p of all) { const k = p.factor; if (!byFactor.has(k)) byFactor.set(k, []); byFactor.get(k).push(p); }
+  const arms = [...byFactor.entries()].sort((a, b) => a[0] - b[0]).map(([factor, ps]) => {
+    const days = new Set(ps.map(p => String(p.row.session_date))).size;
+    const extra = med(ps.filter(p => p.dRisk != null).map(p => p.dRisk));
+    return { factor, n: ps.length, days, ready: ps.length >= WING_PAIRS_N && days >= WING_PAIR_DAYS,
+      saving: +(-med(ps.map(p => p.dSpread))).toFixed(2), extra: extra == null ? null : Math.round(extra),
+      settled: ps.map(p => outcomeOf(p.row, 'real')).filter(o => o && Number.isFinite(o.R)).length };
+  });
+  const n = new Set(all.map(p => p.row)).size;
+  const days = new Set(all.map(p => String(p.row.session_date))).size;
+  return { ready: arms.length > 0 && arms.every(a => a.ready), n, days, arms, need: WING_PAIRS_N };
 }
+
+/** "0.2 of the move" for a factor against the engine's own 0.5. */
+export const wingName = factor => `${+(WING_45 * factor).toFixed(2)} of the move`;
 
 /** The three candidates on the book's settled 45DTE verdicts → { suggestions, waiting }. */
 export function candidates45(rows) {
@@ -157,12 +173,14 @@ export function candidates45(rows) {
   // Wing width: reported as a reading, not a proposal. The dollar outcome decides, and
   // no 45DTE track has finished long enough to give one yet.
   const w = wingReport(rows);
-  if (!w.ready) waiting.push({ what: `45DTE wing width, ${WING_FACTOR_TEXT} against the engine's own`, n: w.n, need: WING_PAIRS_N });
+  const armText = a => `${wingName(a.factor)} ${a.saving >= 0 ? 'saved' : 'cost'} $${Math.abs(a.saving).toFixed(2)} a contract to fill`
+    + (a.extra != null ? ` for $${Math.abs(a.extra).toLocaleString('en-US')} ${a.extra >= 0 ? 'more' : 'less'} at risk` : '');
+  if (!w.ready) waiting.push({ what: `45DTE wing width, ${wingName(0.4)} and ${wingName(2)} beside the engine's ${wingName(1)}`, n: w.n, need: WING_PAIRS_N });
   else suggestions.push({ id: 'wing45', tone: 'keep',
-    title: `Keep 45DTE wings where they are until the wider ones earn their capital`,
-    evidence: `${w.n} structures over ${w.days} trading days, each quoted at both widths in the same minute: the ${w.factor}× wing saved `
-      + `$${w.saving.toFixed(2)} a contract to fill${w.extra != null ? ` and put $${w.extra.toLocaleString('en-US')} more at risk` : ''}. `
-      + `${w.settled ? `${w.settled} have a finished track; ` : 'None has a finished track yet; '}`
+    title: `Keep 45DTE wings at ${wingName(1)} until another width earns its capital`,
+    evidence: `${w.n} structures over ${w.days} trading days, every width quoted in the same minute on the same name, delayed quotes dropped: `
+      + `${w.arms.map(armText).join('; ')}. `
+      + `${w.arms.some(a => a.settled) ? `${Math.max(...w.arms.map(a => a.settled))} have a finished track; ` : 'None has a finished track yet; '}`
       + `the dollar result decides this, not R — R divides by max loss, so a wider wing flatters it by growing the denominator. `
       + `Backtest, Dec 2021–Nov 2026, 20Δ condor: −$91 a contract at 0.2 wings, −$104 at 0.5, −$82 at 1.0, on $1,304 to $6,989 of capital.` });
   return { suggestions, waiting };

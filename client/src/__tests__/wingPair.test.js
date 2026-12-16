@@ -38,11 +38,14 @@ describe('widenWings', () => {
   });
 });
 
-const pairRow = (day, dSpread, dRisk) => ({
+const pairRow = (day, dSpread, dRisk, extra = {}) => ({
   engine: '45DTE', session_date: day, legs: condor(690, 680, 720, 730), strategy: 'Iron Condor',
-  inputs: { wingTest: { v: 1, dSpread, dRisk,
-    base: { factor: 1, spreadDollars: 60, risk: 1000, spreadPct: 6 },
-    alt: { factor: 2, spreadDollars: 60 + dSpread, risk: 1000 + dRisk, spreadPct: 3 } } },
+  inputs: { wingTest: { v: 2,
+    base: { factor: 1, spreadDollars: 60, risk: 1000, spreadPct: 6, ...(extra.base || {}) },
+    arms: [
+      { factor: 0.4, spreadDollars: 60 - dSpread * 0.4, risk: 1000 + dRisk * -0.3, spreadPct: 9, dSpread: -dSpread * 0.4, dRisk: dRisk * -0.3 },
+      { factor: 2, spreadDollars: 60 + dSpread, risk: 1000 + dRisk, spreadPct: 3, dSpread, dRisk, ...(extra.wide || {}) },
+    ] } },
 });
 
 describe('wingReport', () => {
@@ -52,20 +55,29 @@ describe('wingReport', () => {
     expect(r.ready).toBe(false);
     expect(r.n).toBe(10);
     expect(r.need).toBe(WING_PAIRS_N);
+    expect(r.arms.map(a => a.factor)).toEqual([0.4, 2]);
   });
 
   it('reports the saving and the extra capital in dollars, per contract', () => {
-    const rows = Array.from({ length: 48 }, (_, i) => pairRow(`2026-12-${(i % 12) + 1}`.padStart(10, '2026-12-0'), -8, 2000));
+    const rows = Array.from({ length: 48 }, (_, i) => pairRow(`2026-12-${String((i % 12) + 1).padStart(2, '0')}`, -8, 2000));
     const r = wingReport(rows);
     expect(r.ready).toBe(true);
     expect(r.n).toBe(48);
-    expect(r.saving).toBe(8);        // the spread fell $8 a contract
-    expect(r.extra).toBe(2000);      // for $2,000 more at risk
-    expect(r.factor).toBe(2);
+    const wide = r.arms.find(a => a.factor === 2), narrow = r.arms.find(a => a.factor === 0.4);
+    expect(wide.saving).toBe(8);         // the wide wing's spread fell $8 a contract
+    expect(wide.extra).toBe(2000);       // for $2,000 more at risk
+    expect(narrow.saving).toBe(-3.2);    // the narrow one costs more to fill
+    expect(narrow.extra).toBe(-600);     // and ties up less
   });
 
   it('ignores rows with no pair on them', () => {
     expect(wingPairs([{ engine: '45DTE', inputs: {} }, { engine: '45DTE' }, null])).toEqual([]);
+  });
+
+  it('drops a reading taken off delayed or frozen quotes', () => {
+    expect(wingPairs([pairRow('2026-12-01', -8, 2000, { base: { delayed: true } })])).toEqual([]);
+    const oneArm = wingPairs([pairRow('2026-12-01', -8, 2000, { wide: { frozen: true } })]);
+    expect(oneArm.map(p => p.factor)).toEqual([0.4]);
   });
 });
 
@@ -81,8 +93,9 @@ describe('the wing reading in the shadow loop', () => {
 
   it('says what the wider wing saves, what it costs, and why R is not the test', () => {
     const w = candidates45(rows).suggestions.find(s => s.id === 'wing45');
-    expect(w.evidence).toContain('$8.00 a contract');
+    expect(w.evidence).toContain('1 of the move saved $8.00 a contract');
     expect(w.evidence).toContain('$2,000 more at risk');
+    expect(w.evidence).toContain('0.2 of the move cost $3.20 a contract');
     expect(w.evidence).toContain('R divides by max loss');
     expect(w.evidence).toContain('None has a finished track yet');
   });
@@ -125,34 +138,34 @@ function fakeBridge() {
 describe('autotrack records the wing pair', () => {
   const results = computeScan('45dte', ['SPY'], { SPY: RICH }, {});
 
-  it('quotes both widths in the one request and records the pair in dollars', async () => {
+  it('quotes every width in the one request and records each arm in dollars', async () => {
     const { fetchImpl, asked } = fakeBridge();
     const r = await recordScanResults({ mode: '45dte', results, bridgeUrl: 'http://b', source: 'scan-auto', now: AT, scanAt: AT, fetchImpl });
     const row = r.rows.find(x => x.inputs && x.inputs.wingTest);
     expect(row).toBeTruthy();
     const w = row.inputs.wingTest;
-    expect(w.alt.factor).toBe(2);
-    expect(w.alt.width).toBeCloseTo(w.base.width * 2, 5);
-    // the wider wing is further from the money, so it is cheaper and tighter to fill
-    expect(w.alt.spreadDollars).toBeLessThan(w.base.spreadDollars);
-    expect(w.dSpread).toBeLessThan(0);
-    // and it puts more capital at risk, which is the point of recording both
-    expect(w.alt.risk).toBeGreaterThan(w.base.risk);
-    expect(w.dRisk).toBeGreaterThan(0);
-    expect(w.alt.spreadPct).toBeLessThan(w.base.spreadPct);
-    // both widths went into the same quote request: the real longs and the widened ones
-    const longs = row.legs.filter(l => l.qty > 0).map(l => `${l.strike}${l.right}`);
-    expect(longs.every(k => asked.includes(k))).toBe(true);
-    const wide = widenWings(row.legs, 2).filter(l => l.qty > 0).map(l => `${l.strike}${l.right}`);
-    expect(wide.every(k => asked.includes(k))).toBe(true);
-    expect(wide.some(k => !longs.includes(k))).toBe(true);   // genuinely further out
+    expect(w.arms.map(a => a.factor).sort()).toEqual([0.4, 2]);
+    const wide = w.arms.find(a => a.factor === 2), narrow = w.arms.find(a => a.factor === 0.4);
+    expect(wide.width).toBeCloseTo(w.base.width * 2, 5);
+    expect(narrow.width).toBeLessThan(w.base.width);
+    // further from the money is cheaper and tighter to fill, and risks more
+    expect(wide.spreadDollars).toBeLessThan(w.base.spreadDollars);
+    expect(wide.dSpread).toBeLessThan(0);
+    expect(wide.dRisk).toBeGreaterThan(0);
+    expect(wide.spreadPct).toBeLessThan(w.base.spreadPct);
+    // the narrow one is the opposite on both counts: that is the trade-off being measured
+    expect(narrow.dSpread).toBeGreaterThan(0);
+    expect(narrow.dRisk).toBeLessThan(0);
+    // every width went into the same quote request
+    for (const legs of [row.legs, widenWings(row.legs, 2), widenWings(row.legs, 0.4)])
+      expect(legs.filter(l => l.qty > 0).every(l => asked.includes(`${l.strike}${l.right}`))).toBe(true);
   });
 
-  it('leaves the real row untouched — the pair is a reading, not a verdict', async () => {
+  it('leaves the real row untouched — the arms are a reading, not a verdict', async () => {
     const { fetchImpl } = fakeBridge();
     const r = await recordScanResults({ mode: '45dte', results, bridgeUrl: 'http://b', source: 'scan-auto', now: AT, scanAt: AT, fetchImpl });
     const row = r.rows.find(x => x.inputs && x.inputs.wingTest);
-    const plain = await recordScanResults({ mode: '45dte', results, bridgeUrl: 'http://b', source: 'scan-auto', now: AT, scanAt: AT, fetchImpl, wingFactor: 1 });
+    const plain = await recordScanResults({ mode: '45dte', results, bridgeUrl: 'http://b', source: 'scan-auto', now: AT, scanAt: AT, fetchImpl, wingFactors: [] });
     const same = plain.rows.find(x => x.underlying === row.underlying && x.strategy === row.strategy);
     expect(same.inputs.wingTest).toBeUndefined();
     expect(same.legs).toEqual(row.legs);

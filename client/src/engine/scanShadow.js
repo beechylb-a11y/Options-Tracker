@@ -128,7 +128,7 @@ export const legQuoteKey = l => (l.expiry ? `${Number(l.strike)}|${l.right}|${l.
  */
 export function comboFromQuotes(legs, quotes) {
   const get = k => (quotes instanceof Map ? quotes.get(k) : quotes && quotes[k]);
-  let open = 0, close = 0, mark = 0, spread = 0;
+  let open = 0, close = 0, mark = 0, spread = 0, delayed = false, frozen = false;
   const missing = [], legQ = [];
   for (const l of legs || []) {
     const q = get(legQuoteKey(l));
@@ -140,10 +140,15 @@ export function comboFromQuotes(legs, quotes) {
     close += l.qty > 0 ? l.qty * bid : l.qty * ask;
     mark += l.qty * mid;
     spread += Math.abs(l.qty) * (ask - bid);
+    // Delayed or frozen ticks carry a wider, staler market than the one an order meets:
+    // a fill-cost reading taken off them is not evidence (16 Dec 2026).
+    if (q && q.delayed) delayed = true;
+    if (q && q.frozen) frozen = true;
     legQ.push({ strike: l.strike, right: l.right, ...(l.expiry ? { expiry: l.expiry } : {}), bid, ask });
   }
   if (missing.length || !legs || !legs.length) return { ok: false, missing };
-  return { ok: true, open: r2(open), close: r2(close), mid: r2(-mark), mark: r2(mark), spread: r2(spread), halfSpread: r2(spread / 2), legs: legQ, missing };
+  return { ok: true, open: r2(open), close: r2(close), mid: r2(-mark), mark: r2(mark), spread: r2(spread), halfSpread: r2(spread / 2),
+    legs: legQ, missing, ...(delayed ? { delayed: true } : {}), ...(frozen ? { frozen: true } : {}) };
 }
 
 function safeGammaCheck(o) {
@@ -244,7 +249,7 @@ export function score45WithGreeks({ item, legs, entryNet, strategy, dte, greeks 
  * scan itself, on the same name in the same minute, with no wait for the outcome.
  */
 export function widenWings(legs, factor = 2) {
-  if (!Array.isArray(legs) || !legs.length || !(factor > 1)) return null;
+  if (!Array.isArray(legs) || !legs.length || !(factor > 0) || factor === 1) return null;
   if (legs.some(l => l.expiry)) return null;                 // time spreads have no wing
   const out = [];
   for (const right of ['P', 'C']) {
@@ -262,7 +267,7 @@ export function widenWings(legs, factor = 2) {
 }
 
 /** What one wing width cost to open, per contract, from its quote. */
-function wingArm(legs, quote, factor) {
+export function wingArm(legs, quote, factor) {
   const q = quote && quote.ok ? quote : null;
   if (!q) return null;
   const risk = riskPerCt({ legs, entry_net: q.open });
@@ -273,6 +278,7 @@ function wingArm(legs, quote, factor) {
     spreadDollars: r2(q.spread * 100),                       // the natural width, per contract
     risk: risk != null ? r2(risk) : null,
     spreadPct: risk > 0 ? +(q.spread * 100 / risk * 100).toFixed(2) : null,
+    ...(q.delayed ? { delayed: true } : {}), ...(q.frozen ? { frozen: true } : {}),
   };
 }
 
@@ -303,7 +309,8 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
     source, at: at.toISOString(), slot, rank, of,
     setupScore: num(result.setupScore), decision: result.decision || null, scoreKind: 'setupScore',
     ...(snap && snap.snapped ? { snapShift: snap.shift, snapOk: snap.ok } : {}),
-    quote: q ? { open: q.open, mid: q.mid, close: q.close, spread: q.spread, legs: q.legs, at: at.toISOString() } : null,
+    quote: q ? { open: q.open, mid: q.mid, close: q.close, spread: q.spread, legs: q.legs, at: at.toISOString(),
+      ...(q.delayed ? { delayed: true } : {}), ...(q.frozen ? { frozen: true } : {}) } : null,
   };
   const inputs = is0
     ? { em: num(data.em), sdLeft: num(result.emRemaining), emSource: data.emSource || null, vix: num(data.vix), vix1d: num(data.vix1d),
@@ -334,10 +341,13 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
   // wider one, same name, same minute, so market direction cancels and the fill cost —
   // the only thing the strike study found moving — can be read in dollars per contract
   // long before any track finishes. Recorded, never traded; nothing here changes a verdict.
-  if (!is0 && wingAlt && wingAlt.legs) {
-    const base = wingArm(legs, q, 1), alt = wingArm(wingAlt.legs, wingAlt.quote, wingAlt.factor);
-    if (base && alt) inputs.wingTest = { v: 1, base, alt,
-      dSpread: r2(alt.spreadDollars - base.spreadDollars), dRisk: base.risk != null && alt.risk != null ? r2(alt.risk - base.risk) : null };
+  if (!is0 && Array.isArray(wingAlt) && wingAlt.length) {
+    const base = wingArm(legs, q, 1);
+    const arms = base ? wingAlt.map(a => wingArm(a.legs, a.quote, a.factor)).filter(Boolean) : [];
+    if (base && arms.length) inputs.wingTest = { v: 2, base,
+      arms: arms.map(a => ({ ...a,
+        dSpread: r2(a.spreadDollars - base.spreadDollars),
+        dRisk: base.risk != null && a.risk != null ? r2(a.risk - base.risk) : null })) };
   }
   // TWS greeks (Dec 2026): when autotrack fetched them for these legs, the gamma check
   // runs on TWS's own numbers — the ones the live gate reads — and keeps the modelled
