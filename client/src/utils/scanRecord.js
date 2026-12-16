@@ -13,8 +13,12 @@ import { nearestExpiry, addDaysYmd, dteBetween, fridaysFrom, timeSpreadDefaults 
 import { shadowLegs, withLegExpiries } from '../engine/shadow.js';
 import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen, twsGreeksOf, sumGreeks, widenWings } from '../engine/scanShadow.js';
 
-/** The wider wing the 45DTE pair is measured against: twice the engine's own. */
-export const WING_FACTOR = 2;
+/**
+ * The wing widths measured beside the engine's own (16 Dec 2026). The engine builds at
+ * 0.5 of the expected move, so 0.4x is the old 0.2 wing and 2x is the 1.0 the strike
+ * study liked. Both are quoted, neither is traded: Vasa keeps 0.5 and shadows the two.
+ */
+export const WING_FACTORS = [0.4, 2];
 
 const HDR = { 'ngrok-skip-browser-warning': '1' };
 
@@ -74,7 +78,7 @@ export function quotesFor(map, underlying, expiry) {
  */
 export async function recordScanResults({ mode, results, bridgeUrl = '', post, source, account = '', scanAt = new Date(),
   fetchImpl = (typeof fetch !== 'undefined' ? fetch : null), engineCommit = null, rulesHash = null, now = new Date(),
-  greeks = false, greeksBudgetMs = 120000, wingFactor = WING_FACTOR } = {}) {
+  greeks = false, greeksBudgetMs = 120000, wingFactors = WING_FACTORS } = {}) {
   const is0 = mode === '0dte';
   // Outside the cash session a scan prices off the last close and dates itself to the
   // next session: nothing honest to record.
@@ -128,12 +132,17 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
   // request. Recorded beside the real row for the dollar comparison; never traded.
   if (!is0) for (const p of plans) {
     if (p.snap && !p.snap.ok) continue;
-    const wide = widenWings(p.legs, wingFactor);
-    if (!wide) continue;
-    const snap = p.listed ? snapLegs(wide, p.listed, Number(p.item.data.price), 0.02) : null;
-    const legs = snap ? snap.legs : wide;
-    if (snap && !snap.ok) continue;                 // a wing that isn't listed: skip the pair
-    p.alt = { legs, factor: wingFactor };
+    p.alt = [];
+    for (const factor of wingFactors || []) {
+      const moved = widenWings(p.legs, factor);
+      if (!moved) continue;
+      const snap = p.listed ? snapLegs(moved, p.listed, Number(p.item.data.price), 0.05) : null;
+      if (snap && !snap.ok) continue;               // a wing that isn't listed: skip that arm
+      const legs = snap ? snap.legs : moved;
+      // A narrowed wing can land on the short itself once snapped: no structure left.
+      if (legs.some(l => legs.some(o => o !== l && o.right === l.right && o.strike === l.strike))) continue;
+      p.alt.push({ legs, factor });
+    }
   }
   // One quote request for the whole scan, legs deduped.
   let qmap = new Map(), quoteErr = null;
@@ -141,7 +150,7 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
     const seen = new Set(), contracts = [];
     for (const p of plans) {
       if (p.snap && !p.snap.ok) continue;               // structure would change: don't quote it
-      for (const l of [...p.legs, ...(p.alt ? p.alt.legs : [])]) {
+      for (const l of [...p.legs, ...(p.alt || []).flatMap(a => a.legs)]) {
         const e = l.expiry || p.expiry;
         const k = `${p.item.underlying}|${e}|${l.strike}|${l.right}`;
         if (!seen.has(k)) { seen.add(k); contracts.push({ underlying: p.item.underlying, expiry: e, strike: l.strike, right: l.right }); }
@@ -180,10 +189,11 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
   let recorded = 0, failed = 0, quoted = 0, duplicates = 0;
   for (const p of plans) {
     const quote = p.snap && !p.snap.ok ? null : comboFromQuotes(p.legs, quotesFor(qmap, p.item.underlying, p.expiry));
-    const altQuote = p.alt ? comboFromQuotes(p.alt.legs, quotesFor(qmap, p.item.underlying, p.expiry)) : null;
+    const arms = (p.alt || []).map(a => ({ ...a, quote: comboFromQuotes(a.legs, quotesFor(qmap, p.item.underlying, p.expiry)) }))
+      .filter(a => a.quote && a.quote.ok);
     const row = scanShadowRow({ mode, item: p.item, legs: p.legs, expiry: p.expiry, session, quote: quote && quote.ok ? quote : null,
       source, scanAt, rank: p.rank, of: ranked.length, account, engineCommit, rulesHash, snap: p.snap, dte: p.dte, greeks: greekMap.get(p) || null,
-      wingAlt: p.alt && altQuote && altQuote.ok ? { ...p.alt, quote: altQuote } : null });
+      wingAlt: arms });
     if (!row) continue;
     if (row.entrySource === 'quote') quoted++;
     rows.push(row);
