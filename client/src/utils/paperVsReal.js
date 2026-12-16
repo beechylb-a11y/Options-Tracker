@@ -34,19 +34,29 @@ const sd = xs => {
   return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1));
 };
 
-/** Closed trades split by the kind of money. Archived accounts stay out, as everywhere. */
+/**
+ * Closed trades split by the kind of money. Archived accounts stay out, as everywhere.
+ *
+ * A ticket with no account belongs to neither book. storyTrades lets a blank through
+ * for whichever account is asked about, so each account is handed its own rows only:
+ * otherwise four untagged June tickets read as twelve real-money trades (once for each
+ * of three real accounts) and four more on paper. They are counted in `untagged` so the
+ * card can say so instead of dropping them without a word.
+ */
 export function splitPaperReal(rows, accounts = []) {
+  const acctOf = r => String((r && r.Account) || '').trim();
   const ids = new Set();
-  for (const r of rows || []) if (r && r.Account) ids.add(String(r.Account));
+  for (const r of rows || []) if (acctOf(r)) ids.add(acctOf(r));
   for (const a of accounts || []) if (a && a.id) ids.add(String(a.id));
   const paper = [], real = [];
   for (const id of ids) {
     if (isArchivedId(id, accounts)) continue;
     const side = isPaperAccount(id, accounts) ? paper : real;
-    side.push(...storyTrades(rows, id, accounts));
+    side.push(...storyTrades((rows || []).filter(r => acctOf(r) === id), id, accounts));
   }
+  const untagged = storyTrades((rows || []).filter(r => r && !acctOf(r)), '', accounts).length;
   const by = (a, b) => (a.closeDate < b.closeDate ? -1 : a.closeDate > b.closeDate ? 1 : 0);
-  return { paper: paper.sort(by), real: real.sort(by) };
+  return { paper: paper.sort(by), real: real.sort(by), untagged };
 }
 
 /** One side's record. Slippage comes from the trade log, not from the result. */
@@ -83,11 +93,11 @@ function mixOf(trades, key) {
 
 /**
  * The comparison, with its own caveats attached.
- * @returns { paper, real, ready, need, mix, gap }  gap: the avg-R difference and whether
+ * @returns { paper, real, ready, need, mix, gap, untagged }  gap: the avg-R difference and whether
  *   it is bigger than the noise in it (two standard errors).
  */
 export function paperVsReal(rows, accounts = [], { minN = PVR_MIN } = {}) {
-  const { paper, real } = splitPaperReal(rows, accounts);
+  const { paper, real, untagged } = splitPaperReal(rows, accounts);
   const p = sideStats(paper, rows), r = sideStats(real, rows);
   const ready = p.n >= minN && r.n >= minN;
   const mix = {
@@ -102,7 +112,7 @@ export function paperVsReal(rows, accounts = [], { minN = PVR_MIN } = {}) {
     const se = Math.sqrt(p.sdR ** 2 / p.rN + r.sdR ** 2 / r.rN);
     gap = { diff: Math.round(diff * 1000) / 1000, se: Math.round(se * 1000) / 1000, real: Math.abs(diff) > 2 * se };
   }
-  return { paper: p, real: r, ready, need: minN, mix, gap };
+  return { paper: p, real: r, ready, need: minN, mix, gap, untagged };
 }
 
 /** One line a person can act on. */
