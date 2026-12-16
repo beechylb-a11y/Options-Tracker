@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { pickableAccounts } from '../utils/accountStatus';
 import GlassSurface from './GlassSurface';
 import { useGlassOn, useVisionOn } from './ThemeToggle';
-import { setHeaderFigures, useTilesOnScreen } from '../utils/headerStore';
+import HeaderTiles from './HeaderTiles';
 import { RefreshCw } from 'lucide-react';
 import { api, clearApiCache } from '../utils/api';
 import { fmt$, pnlColor } from '../utils/format';
@@ -217,8 +217,6 @@ function HeaderWrap({ vision, glassOn, children }) {
 
 export default function HeaderStrip({ authenticated, account, accounts, onAccountChange, onGlobalRefresh, onLogin, title, onOpenEngine }) {
   const visionOn = useVisionOn();
-  // The open board is on screen with these figures as tiles: don't say them twice.
-  const tilesOn = useTilesOnScreen();
   const glassOn = useGlassOn();
   const [tracker, setTracker] = useState([]);
   const [decisions, setDecisions] = useState([]);
@@ -354,8 +352,6 @@ export default function HeaderStrip({ authenticated, account, accounts, onAccoun
   const maxDailyLoss = Number(config?.maxDailyLoss) || 0;
   const lossUsedPct = maxDailyLoss > 0 && todayPnl < 0
     ? Math.min(100, Math.abs(todayPnl) / maxDailyLoss * 100) : 0;
-  // The open board's tiles show the same two figures; they read them from here.
-  useEffect(() => { setHeaderFigures({ todayPnl, maxDailyLoss, lossUsedPct, authenticated: !!authenticated }); }, [todayPnl, maxDailyLoss, lossUsedPct, authenticated]);
   const gaugeColor = lossUsedPct >= 80 ? 'bg-red' : lossUsedPct >= 50 ? 'bg-amber' : 'bg-green';
 
   // Vision (Nov 2026, second pass): the six wells were the busiest thing on screen and
@@ -381,30 +377,8 @@ export default function HeaderStrip({ authenticated, account, accounts, onAccoun
             ))}
           </nav>
         ) : title && <div className="vis-title" data-testid="vision-title">{title}</div>}
-        <div className="vis-chips" data-testid="header-row" style={tabsHere || tilesOn ? { display: 'none' } : undefined}>
-          <VisClock />
-          <VisPrice symbol="SPX" />
-          {authenticated && <>
-            <span className="vis-chip" data-testid="hdr-pnl" title="Realised P&L today">
-              <span className="vis-chip-label">Today</span>
-              {todayPnl ? <span className={`vis-delta ${todayPnl > 0 ? 'up' : 'down'}`}>{fmt$(todayPnl)}</span> : <span className="vis-chip-value">{fmt$(0)}</span>}
-            </span>
-            {maxDailyLoss > 0 && (
-              <span className="vis-chip" data-testid="hdr-losscap" title={`Daily loss used: ${fmt$(todayPnl < 0 ? Math.abs(todayPnl) : 0)} of ${fmt$(maxDailyLoss)} cap`}>
-                <span className="vis-chip-label">Loss cap</span>
-                <span className="vis-meter"><span style={{ width: `${Math.max(lossUsedPct, 3)}%`, background: lossUsedPct >= 80 ? '#ffa39a' : lossUsedPct >= 50 ? '#ffd479' : '#fff' }} /></span>
-                <span className="vis-chip-value">{Math.round(lossUsedPct)}%</span>
-              </span>
-            )}
-            <span className="vis-chip" data-testid="hdr-open">
-              <span className="vis-chip-label">Open</span><span className="vis-chip-value">{openCount}</span>
-              {engineWorking > 0 && <span className="vis-chip-label">· {engineWorking} working</span>}
-            </span>
-          </>}
-          <ScanChip onOpen={onOpenEngine} />
-        </div>
         <div className="flex-1" />
-        {(tabsHere || tilesOn) && <ScanChip onOpen={onOpenEngine} />}
+        <ScanChip onOpen={onOpenEngine} />
         <div className="vis-tools" data-testid="hdr-system">
           {/* Round buttons and the account chip, as in the design. */}
           {onOpenEngine && <button type="button" onClick={onOpenEngine} className="vis-round vis-round--dashed" aria-label="New trade — open the Decision Engine" title="New trade"><Plus size={20} /></button>}
@@ -432,6 +406,10 @@ export default function HeaderStrip({ authenticated, account, accounts, onAccoun
             </span>
           </div>
         </div>
+        {/* The second row (Dec 2026): what was a pill of chips, as tiles, plus the
+            open board's own summary. On every page, tabs or not. */}
+        <HeaderTiles authenticated={authenticated} todayPnl={todayPnl} maxDailyLoss={maxDailyLoss} lossUsedPct={lossUsedPct}
+          openCount={openCount} working={engineWorking} />
       </div>
     );
   }

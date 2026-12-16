@@ -739,7 +739,6 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
   const workingTickets = buckets.working;
   const closedTickets = buckets.closed;
   const cancelledTickets = buckets.cancelled;
-  const posByRef = new Map(positions.map(p => [String(p.ticketRef), p]));
   const open45 = openTickets.filter(d => /45/.test(String(d.Engine || '')));
   // The board reloads when a ticket is logged, filled, closed or cancelled here.
   const boardKey = `${openTickets.length}:${workingTickets.length}:${closedTickets.length}:${cancelledTickets.length}`;
@@ -865,7 +864,8 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
       </div>
 
       {/* Open board (Dec 2026): the same board as Dashboard › Open, in place of the
-          text chips. One bar stays when it is hidden, so it never clutters a scan. */}
+          text chips. One bar stays when it is hidden, so it never clutters a scan.
+          Counts, today's P&L and the summary are the page header's tiles. */}
       <div className="mb-4" data-testid="status-strip">
         <div className="flex items-center gap-3 flex-wrap" style={{ padding: '2px 4px 8px' }}>
           <button onClick={toggleBoard} data-testid="engine-board-toggle" aria-expanded={!boardHidden}
@@ -873,17 +873,6 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
             className="flex items-center gap-2 px-3 py-1.5 text-sm border border-bg-border rounded-lg text-text-muted hover:bg-bg-hover">
             {boardHidden ? <ChevronDown size={14} /> : <ChevronUp size={14} />} {boardHidden ? 'Show positions' : 'Hide positions'}
           </button>
-          <span className="text-[13px] text-text-muted" data-testid="engine-board-counts">
-            <b className="mono" style={{ color: 'var(--c-e6edf3)' }}>{openTickets.length}</b> open
-            {' · '}
-            {workingTickets.length === 0 ? '0 working'
-              : <button onClick={() => { setPanel('log'); setLogTab('working'); }} className="hover:underline"><b className="mono" style={{ color: 'var(--c-e6edf3)' }}>{workingTickets.length}</b> working</button>}
-          </span>
-          <span className="text-[13px] text-text-muted" data-testid="strip-today"
-            title={`Realised P&L of ${today.count} close${today.count === 1 ? '' : 's'} dated ${sessionDay}, after commission`}>
-            {sessionDay === tradingSession().dateISO ? 'Today' : 'Last session'}{' '}
-            <b className="mono" style={{ color: today.count ? pnlColor(today.pnl) : 'var(--c-8b949e)' }}>{today.count ? fmt$(today.pnl) : '$0'}</b>
-          </span>
           <div className="flex-1" />
           <button onClick={() => setPanel(panel === 'checkup' ? null : 'checkup')} data-testid="checkup-toggle"
             title="Hold, take profit, roll or close — a check-up of every open 45DTE position"

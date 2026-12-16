@@ -1,25 +1,21 @@
-// What the page header knows that the open board's tiles also show (Dec 2026):
-// today's realised P&L and the daily loss cap. The header owns the figures and
-// publishes them here, so the tiles and the header can never disagree. The board
-// also says when its tiles are on screen, so the header can drop the same chips.
+// The open board's summary, for the page header's tiles (Dec 2026). The board is
+// the only thing that runs the check-up, so it owns open P&L, risk and what needs
+// a look, and publishes them here; the header, which is on every page, shows the
+// last summary it was given and says when it is no longer being refreshed.
 import { useSyncExternalStore } from 'react';
 
-let figures = { todayPnl: 0, maxDailyLoss: 0, lossUsedPct: 0, authenticated: false };
-let tiles = 0;
+let summary = null;   // { rows, held, working, priced, pnl, risk, cap, act, first, second, unjudged, checking, at }
+let boards = 0;       // boards on screen now
+let snap = { summary, live: false };
 const subs = new Set();
-const emit = () => subs.forEach(f => f());
+const emit = () => { snap = { summary, live: boards > 0 }; subs.forEach(f => f()); };
 const subscribe = f => { subs.add(f); return () => subs.delete(f); };
 
-export function setHeaderFigures(next) {
-  const n = { ...figures, ...next };
-  if (n.todayPnl === figures.todayPnl && n.maxDailyLoss === figures.maxDailyLoss && n.lossUsedPct === figures.lossUsedPct && n.authenticated === figures.authenticated) return;
-  figures = n; emit();
-}
-export const headerFigures = () => figures;
-export const useHeaderFigures = () => useSyncExternalStore(subscribe, headerFigures, headerFigures);
-
+export function setBoardSummary(next) { summary = next ? { ...next, at: Date.now() } : null; emit(); }
 /** The board calls this on mount; the function it returns on unmount. */
-export function tilesShown() { tiles += 1; emit(); return () => { tiles = Math.max(0, tiles - 1); emit(); }; }
-const tilesOn = () => tiles > 0;
-export const useTilesOnScreen = () => useSyncExternalStore(subscribe, tilesOn, tilesOn);
-export function _resetHeaderStore() { figures = { todayPnl: 0, maxDailyLoss: 0, lossUsedPct: 0, authenticated: false }; tiles = 0; emit(); }
+export function boardShown() { boards += 1; emit(); return () => { boards = Math.max(0, boards - 1); emit(); }; }
+const get = () => snap;
+/** { summary, live } — live is false once no board is on screen (the summary is then the last one). */
+export const useBoardSummary = () => useSyncExternalStore(subscribe, get, get);
+export const boardSummary = () => snap;
+export function _resetHeaderStore() { summary = null; boards = 0; emit(); }
