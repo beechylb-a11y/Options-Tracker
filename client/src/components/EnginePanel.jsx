@@ -1,4 +1,5 @@
 import { compositeScoreOf, edgeParts } from '../engine/edgeScore';
+import { pickableAccounts } from '../utils/accountStatus';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import ProfitTaker from './ProfitTaker';
 import { VerdictTitle, EdgeRow, MoreMenu, METRIC, fmtYmd } from './EngineVisual';
@@ -4232,13 +4233,13 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
                     color: logGate.tone === 'bad' ? 'var(--c-f85149)' : logGate.tone === 'warn' ? 'var(--c-d29922)' : 'var(--c-8b949e)'}}>
                   {logGate.label}
                 </button>
-                {logGate.pick && onPickAccount && (accounts || []).length > 0 && (
+                {logGate.pick && onPickAccount && pickableAccounts(accounts).length > 0 && (
                   <select data-testid="log-pick-account" aria-label="Account to log to" value=""
                     onChange={e => { if (e.target.value) onPickAccount(e.target.value); }}
                     style={{padding:'7px 10px',borderRadius:8,border:'1px solid var(--c-9e6a03)',background:'var(--c-0d1117)',
                       color:'var(--c-e6edf3)',fontSize:14,fontWeight:600}}>
                     <option value="">Choose account…</option>
-                    {accounts.map(a => <option key={a.id} value={a.id}>{a.name || a.id}</option>)}
+                    {pickableAccounts(accounts).map(a => <option key={a.id} value={a.id}>{a.name || a.id}</option>)}
                   </select>
                 )}
                 {logGate.anyway && (

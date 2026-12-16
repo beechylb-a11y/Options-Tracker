@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { pickableAccounts } from '../utils/accountStatus';
 import GlassSurface from './GlassSurface';
 import { useGlassOn, useVisionOn } from './ThemeToggle';
 import { RefreshCw } from 'lucide-react';
@@ -413,7 +414,7 @@ export default function HeaderStrip({ authenticated, account, accounts, onAccoun
               {authenticated && accounts.length > 0 ? (
                 <select value={account} onChange={e => onAccountChange(e.target.value)} className="hdr-select vis-acct-name" aria-label="Account">
                   <option value="all">All accounts</option>
-                  {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                  {pickableAccounts(accounts).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </select>
               ) : !authenticated ? (
                 <button onClick={onLogin} className="vis-acct-name">Sign in</button>
@@ -460,7 +461,7 @@ export default function HeaderStrip({ authenticated, account, accounts, onAccoun
             <HdrStat label="Account">
               <select value={account} onChange={e => onAccountChange(e.target.value)} className="hdr-select" aria-label="Account">
                 <option value="all">All accounts</option>
-                {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {pickableAccounts(accounts).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
             </HdrStat>
           ) : !authenticated ? (

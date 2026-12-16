@@ -2,7 +2,8 @@
 // Batting average = closed trades won ÷ all closed (scratches count), the same rule as
 // the Dashboard. Overall is the real-money accounts together; paper is shown on its
 // own and never counted in. Bands: red under 65, amber 65–75, green 75 and up.
-import { mergeClosedTrades, isAggExcluded, battingAverage, BA_GREEN, BA_RED } from './stats';
+import { mergeClosedTrades, isPaperAccount, battingAverage, BA_GREEN, BA_RED } from './stats';
+import { liveAccounts } from './accountStatus';
 import { accountColor } from './accountColors';
 
 export const baZone = v => (v == null ? null : v >= BA_GREEN ? 'green' : v >= BA_RED ? 'amber' : 'red');
@@ -22,10 +23,10 @@ function tally(trades, from, to) {
 export function battingByAccount({ tracker, decisions, accounts = [], todayISO, days = 90 }) {
   const from = days ? addDays(todayISO, -days) : null;
   const prevFrom = days ? addDays(todayISO, -2 * days) : null;
-  const rows = accounts.map(a => {
+  const rows = liveAccounts(accounts).map(a => {   // archived accounts get no ring
     const trades = mergeClosedTrades(tracker, decisions, a.id, accounts).filter(t => (t.Account || '') === a.id);
     const cur = tally(trades, from, todayISO);
-    return { id: a.id, name: a.name, color: accountColor(a.id, accounts), paper: isAggExcluded(a.id, accounts), ...cur };
+    return { id: a.id, name: a.name, color: accountColor(a.id, accounts), paper: isPaperAccount(a.id, accounts), ...cur };
   });
   const realTrades = mergeClosedTrades(tracker, decisions, 'all', accounts);
   const overall = tally(realTrades, from, todayISO);

@@ -258,7 +258,7 @@ export default function Dashboard({ authenticated, account, accounts = [], onAcc
           <h2 className="page-title font-display text-2xl font-bold">Dashboard</h2>
           <p className="text-text-muted text-sm mt-0.5">
             {aggregated
-              ? 'All accounts — aggregated (excl. PaperTrade)'
+              ? `All accounts — aggregated (excl. PaperTrade${accounts.some(a => a.status === 'archived') ? ' and archived' : ''})`
               : `Account: ${acctName(account)}`}
           </p>
         </div>

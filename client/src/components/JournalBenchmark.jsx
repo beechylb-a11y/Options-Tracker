@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { liveAccounts } from '../utils/accountStatus';
 import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis, ReferenceLine } from 'recharts';
 import { Settings2, Save, X } from 'lucide-react';
 import { api } from '../utils/api';
@@ -22,7 +23,7 @@ export default function JournalBenchmark({ s, accounts, onAccountsChange, monthL
 
   function openEditor() {
     const f = {};
-    accounts.forEach(a => {
+    liveAccounts(accounts).forEach(a => {   // archived accounts have no target to edit
       f[a.id] = { target: a.journalTargetPct ?? '', invested: a.journalInvested ?? '', since: a.journalSince ?? '' };
     });
     setForm(f); setErr(null); setEditing(true);

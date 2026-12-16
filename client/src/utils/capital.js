@@ -3,7 +3,8 @@
 // worth and how much of its buying power is tied up. These helpers join the two:
 // buying power in use against a band that moves with VIX, cushion before a margin
 // call, and return on the buying power each position holds.
-import { isAggExcluded } from './stats';
+import { isPaperAccount } from './stats';
+import { liveAccounts } from './accountStatus';
 
 // Share of net liq to have in use, by VIX: less on when premium is thin and a spike
 // is likelier, more as VIX rises, never past half. Band = target ± 5 points.
@@ -47,13 +48,14 @@ export const cushionTone = c => (c == null ? null : c < 10 ? 'red' : c < 25 ? 'a
 
 // Which app account a TWS account belongs to: the one whose "TWS account" is set to
 // it, else (paper logins, DU…) the one paper account.
-export function matchAccount(twsId, accounts = []) {
+export function matchAccount(twsId, allAccounts = []) {
   const id = String(twsId || '').toUpperCase();
   if (!id) return null;
+  const accounts = liveAccounts(allAccounts);   // an archived account is never matched
   const set = accounts.find(a => String(a.twsAccount || '').trim().toUpperCase() === id);
   if (set) return set;
   if (/^DU/.test(id)) {
-    const paper = accounts.filter(a => isAggExcluded(a.id, accounts));
+    const paper = accounts.filter(a => isPaperAccount(a.id, accounts));
     if (paper.length === 1 && !paper[0].twsAccount) return paper[0];
   }
   return null;

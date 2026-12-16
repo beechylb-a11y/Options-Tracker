@@ -5,6 +5,7 @@ import OpenPositions from '../components/OpenPositions';
 import CloseTradeModal from '../components/CloseTradeModal';
 import ErrorBanner from '../components/ErrorBanner';
 import { fmt$, fmtDate, pnlColor, filterByAccount } from '../utils/format';
+import { statusOf, isArchivedId, pickableAccounts, archivedAccounts } from '../utils/accountStatus';
 import { storyTrades, fillTicketRows } from '../utils/tradeStory';
 import { EquityRiver, ConfidenceScatter, TradeCards, StoryCard, ViewTabs } from '../components/StoryViews';
 
@@ -104,6 +105,10 @@ export default function Trades({ authenticated, account, accounts }) {
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState(null);
   const [uploadAccount, setUploadAccount] = useState(account || '');
+  // Archived accounts' trades stay out of the list until this is on (Dec 2026).
+  const [showArchived, setShowArchived] = useState(false);
+  const archived = archivedAccounts(accounts);
+  const pickable = pickableAccounts(accounts);
   const [view, setViewState] = useState(loadView);
   const setView = v => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* ignore */ } };
   const [tradeLog, setTradeLog] = useState([]);
@@ -114,6 +119,10 @@ export default function Trades({ authenticated, account, accounts }) {
   useEffect(() => {
     if (account && account !== 'all') setUploadAccount(account);
   }, [account]);
+  // Uploads only go to an account that can be picked.
+  useEffect(() => {
+    if (pickable.length && !pickable.some(a => a.id === uploadAccount)) setUploadAccount(pickable[0].id);
+  }, [pickable.map(a => a.id).join(','), uploadAccount]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [uncategorised, setUncategorised] = useState([]);
@@ -215,10 +224,12 @@ export default function Trades({ authenticated, account, accounts }) {
     if (fileRef.current) fileRef.current.value = '';
   }
 
-  const story = storyTrades(tradeLog, account, accounts);
+  // With "Show archived" on, archived accounts read as live ones for this page only.
+  const viewAccounts = showArchived ? (accounts || []).map(a => (statusOf(a) === 'archived' ? { ...a, status: 'active' } : a)) : accounts;
+  const story = storyTrades(tradeLog, account, viewAccounts);
   const storyTotal = story.reduce((a, t) => a + t.pnl, 0);
   const filters = ['All', 'Open', 'Closed', 'Expired', 'Assigned', 'Cash Settled'];
-  const accountFiltered = filterByAccount(tracker, account);
+  const accountFiltered = filterByAccount(tracker, account).filter(t => showArchived || !isArchivedId(t.Account || '', accounts));
   const strategies = [...new Set(accountFiltered.map(t => t['Strategy (OIC)']).filter(Boolean))].sort();
   const filtered = accountFiltered.filter(t => {
     if (filter !== 'All' && t.Status !== filter) return false;
@@ -290,11 +301,11 @@ export default function Trades({ authenticated, account, accounts }) {
             <RefreshCw size={14} />
             Refresh
           </button>
-          {accounts && accounts.length > 0 && (
+          {pickable.length > 0 && (
             <select value={uploadAccount} onChange={e => setUploadAccount(e.target.value)}
               className="px-2 py-2 bg-[var(--c-0d1117)] border border-[var(--c-30363d)] rounded-lg text-xs text-white outline-none"
               title="Account for uploaded trades">
-              {(accounts || []).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {pickable.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           )}
           <label className="flex items-center gap-2 px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm font-medium rounded-lg cursor-pointer transition-colors">
@@ -607,6 +618,13 @@ export default function Trades({ authenticated, account, accounts }) {
           className="px-2.5 py-1.5 text-xs text-text-faint hover:text-text border border-bg-border rounded-lg hover:bg-bg-hover transition-colors">
           Reset
         </button>
+        {archived.length > 0 && (
+          <label className="flex items-center gap-2 text-xs text-text-muted cursor-pointer select-none ml-auto" data-testid="show-archived"
+            title={`Archived: ${archived.map(a => a.name).join(', ')}. Their trades are kept but left out of this list and of All accounts totals.`}>
+            <input type="checkbox" role="switch" checked={showArchived} onChange={e => setShowArchived(e.target.checked)} />
+            Show archived ({archived.length})
+          </label>
+        )}
       </div>
 
       {/* Trade Table */}
@@ -873,7 +891,7 @@ function TradeTicket({ trade, legs, onEdit, onDelete, editingRow, editForm, setE
               <select value={editForm.account || ''} onChange={e => setEditForm(f => ({ ...f, account: e.target.value }))}
                 className="w-full px-2 py-1.5 bg-bg border border-bg-border rounded text-xs text-text outline-none focus:border-accent">
                 <option value="">No account</option>
-                {(accounts || []).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {(accounts || []).filter(a => statusOf(a) === 'active' || a.id === editForm.account).map(a => <option key={a.id} value={a.id}>{a.name}{statusOf(a) === 'active' ? '' : ` (${statusOf(a)})`}</option>)}
               </select>
             </div>
           </div>

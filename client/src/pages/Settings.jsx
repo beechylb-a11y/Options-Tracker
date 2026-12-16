@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ACCOUNT_STATUSES, STATUS_LABEL, STATUS_HELP, statusOf, liveAccounts, archiveBlock } from '../utils/accountStatus';
 import { LogOut, Plus, X, RefreshCw } from 'lucide-react';
 import { api } from '../utils/api';
 import { fmt$ } from '../utils/format';
@@ -6,7 +7,7 @@ import { rateFromFills, DEFAULT_COMMISSION } from '../utils/commission';
 import { invalidateCommissionRates } from '../utils/useCommissionRate';
 import { ThemeChoice, GlassChoice, useVisionOn, useGlassOn } from '../components/ThemeToggle';
 import { accountColor, ACCOUNT_PALETTE } from '../utils/accountColors';
-import { isAggExcluded } from '../utils/stats';
+import { isPaperAccount } from '../utils/stats';
 import { useAccountSummary } from '../components/CapitalPanel';
 import { matchAccount, bankrollOf, bankrollGap } from '../utils/capital';
 import { CVAR_TRADE_PCT } from '../engine/sizing';
@@ -29,7 +30,7 @@ const bridgeUrlOf = () => { try { return (localStorage.getItem('bridgeUrl') || '
 const input = 'w-full px-2.5 py-1.5 bg-bg border border-bg-border rounded-lg text-sm text-text mono outline-none focus:border-accent';
 const btn = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] rounded-full border border-bg-border text-text hover:bg-bg-hover disabled:opacity-50';
 const btnDanger = 'inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] rounded-full border disabled:opacity-50';
-const isPaper = (a, accounts) => isAggExcluded(a.id, accounts);
+const isPaper = (a, accounts) => isPaperAccount(a.id, accounts);
 // Local-storage caches on this device that are safe to drop (they rebuild).
 export const DEVICE_CACHES = ['sb.marklog.v1', 'ot-engine-scans-v1'];
 
@@ -120,20 +121,26 @@ export function BridgeStrip({ health, onRefresh }) {
 
 // (2) + (6) one card per account; a stale bankroll gets a "use net liq" button
 export function AccountCard({ a, accounts, twsId, s, onEdit, onUseNetLiq }) {
+  const st = statusOf(a);
   const colour = accountColor(a.id, accounts);
   const paper = isPaper(a, accounts);
   const bank = bankrollOf(a);
   const gap = s ? bankrollGap(bank, s.netLiq) : null;
   return (
-    <div className="rounded-2xl p-4 flex flex-col gap-3" data-testid={`acct-card-${a.id}`}
-      style={{ border: `1px solid ${C.border}`, background: 'color-mix(in srgb, var(--c-e6edf3) 4%, transparent)' }}>
+    <div className="rounded-2xl p-4 flex flex-col gap-3" data-testid={`acct-card-${a.id}`} data-status={st}
+      style={{ border: `1px ${st === 'archived' ? 'dashed' : 'solid'} ${C.border}`, background: 'color-mix(in srgb, var(--c-e6edf3) 4%, transparent)', opacity: st === 'archived' ? 0.62 : 1 }}>
       <div className="flex items-center gap-2 flex-wrap">
         <span aria-hidden="true" data-testid="account-colour" style={{ width: 13, height: 13, borderRadius: 7, background: colour }} />
         <b className="text-[16px] font-semibold">{a.name}</b>
         {twsId ? <span className="text-[12.5px] mono" style={{ color: C.muted }}>{twsId}</span>
-          : <span className="text-[12.5px]" style={{ color: C.amber }}>Not linked to TWS</span>}
+          : st !== 'archived' && <span className="text-[12.5px]" style={{ color: C.amber }}>Not linked to TWS</span>}
         <span className="ml-auto text-[11.5px] px-2 py-0.5 rounded-full" style={{ color: paper ? C.blue : C.green, background: `color-mix(in srgb, ${paper ? 'var(--c-58a6ff)' : 'var(--c-3fb950)'} 16%, transparent)` }}>
           {paper ? 'paper · not in totals' : 'real money'}</span>
+        {st !== 'active' && (
+          <span className="text-[11.5px] px-2 py-0.5 rounded-full" data-testid={`acct-status-${a.id}`} title={STATUS_HELP[st]}
+            style={{ color: st === 'archived' ? C.muted : C.amber, border: `1px solid ${C.border}` }}>
+            {st === 'archived' ? 'archived · not in totals' : 'hidden · not in pickers'}</span>
+        )}
       </div>
       <div className="grid gap-2 text-[12px]" style={{ gridTemplateColumns: 'repeat(3, minmax(0,1fr))', color: C.muted }}>
         <div><div className="mono text-[16px] font-semibold" style={{ color: C.text }} data-testid="account-bankroll">{fmt$(bank)}</div>sizing bankroll</div>
@@ -158,16 +165,17 @@ export function AccountCard({ a, accounts, twsId, s, onEdit, onUseNetLiq }) {
 }
 
 // The account editor, in a side panel. `a` null = a new account.
-function AccountPanel({ a, accounts, twsSeen, onClose, onSave, saving }) {
+function AccountPanel({ a, accounts, twsSeen, open, onClose, onSave, saving }) {
   const blank = { name: '', startingBankroll: '3000', bankrollSince: todayISO(), maxDailyLossPct: '20', maxOpenRiskPct: '40',
-    commissionPerContract: String(DEFAULT_COMMISSION), color: '', twsAccount: '', cvarPct: String(CVAR_TRADE_PCT) };
+    commissionPerContract: String(DEFAULT_COMMISSION), color: '', twsAccount: '', cvarPct: String(CVAR_TRADE_PCT), status: 'active' };
   const [f, setF] = useState(() => a ? {
     name: a.name, startingBankroll: String(a.startingBankroll ?? ''), bankrollSince: a.bankrollSince || '',
     maxDailyLossPct: String(a.maxDailyLossPct ?? 20), maxOpenRiskPct: String(a.maxOpenRiskPct ?? 40),
     commissionPerContract: String(a.commissionPerContract ?? DEFAULT_COMMISSION), color: a.color || '', twsAccount: a.twsAccount || '',
-    cvarPct: String(a.cvarPct ?? CVAR_TRADE_PCT) } : blank);
+    cvarPct: String(a.cvarPct ?? CVAR_TRADE_PCT), status: statusOf(a) } : blank);
   const [calib, setCalib] = useState(null);
   const set = (k, v) => setF(x => ({ ...x, [k]: v }));
+  const block = a ? archiveBlock(a, open) : '';   // open positions: cannot be archived
   const live = (parseFloat(f.startingBankroll) || 0) + (a ? Number(a.realisedPnl) || 0 : 0);
   const pv = sizingPreview(live, f.cvarPct, f.maxOpenRiskPct);
   async function calibrate() {
@@ -216,6 +224,23 @@ function AccountPanel({ a, accounts, twsSeen, onClose, onSave, saving }) {
               style={{ width: 26, height: 26, borderRadius: 13, background: c, border: 'none', cursor: 'pointer', boxShadow: colour === c ? '0 0 0 2px var(--c-0d1117), 0 0 0 4px #ffffff' : 'none' }} />
           ))}
         </div>
+      </div>
+      <div className="flex flex-col gap-1.5 mb-4" data-testid="account-status">
+        <span className="text-[12px]" style={{ color: C.muted }}>Status</span>
+        <div role="radiogroup" aria-label="Account status" className="inline-flex self-start rounded-full p-0.5" style={{ border: `1px solid ${C.border}`, background: C.well }}>
+          {ACCOUNT_STATUSES.map(k => {
+            const blocked = k === 'archived' && !!block && (!a || statusOf(a) !== 'archived');
+            const on = f.status === k;
+            return (
+              <button key={k} type="button" role="radio" aria-checked={on} disabled={blocked} data-testid={`status-${k}`}
+                title={blocked ? block : STATUS_HELP[k]} onClick={() => set('status', k)}
+                className="px-3.5 py-1 text-[13px] rounded-full disabled:opacity-40 disabled:cursor-not-allowed"
+                style={on ? { background: '#ffffff', color: '#24221f', fontWeight: 600 } : { color: C.text }}>{STATUS_LABEL[k]}</button>
+            );
+          })}
+        </div>
+        <span className="text-[12px]" style={{ color: C.muted }} data-testid="status-help">{STATUS_HELP[f.status]}</span>
+        {block && (!a || statusOf(a) !== 'archived') && <span className="text-[12px]" style={{ color: C.amber }} data-testid="archive-block">{block}</span>}
       </div>
       <div className="text-[11.5px] tracking-wider mb-1.5" style={{ color: C.faint }}>BANKROLL</div>
       <div className="grid grid-cols-2 gap-3 mb-2">
@@ -306,7 +331,7 @@ function LinkTws({ summary, health, accounts, onLink, saving }) {
             <select className={input} style={{ maxWidth: 220 }} value={m ? m.id : ''} disabled={saving} data-testid={`link-select-${id}`}
               onChange={e => onLink(id, e.target.value)}>
               <option value="">Not linked</option>
-              {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {liveAccounts(accounts).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
             <span className="text-[12.5px]" style={{ color: m ? C.green : C.amber }}>
               {m ? (explicit ? 'linked' : 'linked (the one paper account)') : 'not linked: no capital card, no buying power cap'}</span>
@@ -360,6 +385,9 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
   const [panel, setPanel] = useState(null);          // null | { a } (a null = new)
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState('');
+  const [openBy, setOpenBy] = useState({});          // account id → open positions
+  const loadOpen = () => { if (api.getAccountOpenCounts) Promise.resolve().then(() => api.getAccountOpenCounts()).then(r => setOpenBy(r && typeof r === 'object' ? r : {})).catch(() => {}); };
+  useEffect(() => { if (authenticated) loadOpen(); }, [authenticated]); // eslint-disable-line react-hooks/exhaustive-deps
   const vision = useVisionOn(), glass = useGlassOn();
 
   const twsOf = useMemo(() => {
@@ -382,6 +410,10 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
   }
   async function savePanel(f) {
     const a = panel && panel.a;
+    if (a && f.status === 'archived' && statusOf(a) !== 'archived') {
+      const why = archiveBlock(a, openBy[a.id]);
+      if (why) { setNote('Could not save: ' + why); return; }
+    }
     const fields = {
       name: f.name.trim(),
       startingBankroll: parseFloat(f.startingBankroll) || (a ? a.startingBankroll : 3000),
@@ -390,6 +422,7 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
       commissionPerContract: commNum(f.commissionPerContract, DEFAULT_COMMISSION),
       twsAccount: String(f.twsAccount || '').trim().toUpperCase(),
       cvarPct: pctNum(f.cvarPct, CVAR_TRADE_PCT),
+      status: ACCOUNT_STATUSES.includes(f.status) ? f.status : 'active',
       ...(f.color ? { color: f.color } : {}),
     };
     const updated = a ? accounts.map(x => x.id === a.id ? { ...x, ...fields } : x)
@@ -415,14 +448,15 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
     finally { setSaving(false); }
   }
 
-  const needsLook = accounts.filter(a => {
+  const needsLook = liveAccounts(accounts).filter(a => {
     const s = twsOf[a.id] && summary.accounts ? summary.accounts[twsOf[a.id]] : null;
     const g = s ? bankrollGap(bankrollOf(a), s.netLiq) : null;
     return (!isPaper(a, accounts) && !twsOf[a.id]) || (g && g.flag);
   }).length;
+  const nArchived = accounts.length - liveAccounts(accounts).length;
   const conn = { ok: 'bridge connected', warn: 'TWS not connected', err: 'bridge unreachable', off: 'no bridge set' }[health.state] || 'checking…';
   const nav = [
-    ['accounts', 'Accounts', `${accounts.length}${needsLook ? ` · ${needsLook} need${needsLook === 1 ? 's' : ''} a look` : ''}`],
+    ['accounts', 'Accounts', `${liveAccounts(accounts).length}${nArchived ? ` · ${nArchived} archived` : ''}${needsLook ? ` · ${needsLook} need${needsLook === 1 ? 's' : ''} a look` : ''}`],
     ['risk', 'Risk & sizing', 'per account'],
     ['connection', 'Connection', conn],
     ['health', 'Data health', 'quotes, bars, settles'],
@@ -430,6 +464,7 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
     ['data', 'Data', 'Supabase'],
     ['danger', 'Danger zone', ''],
   ];
+  const rank = a => ({ active: 0, hidden: 1, archived: 2 })[statusOf(a)];   // archived cards last
   const jump = id => { const el = document.getElementById(id); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 
   return (
@@ -453,17 +488,17 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
         right={<button type="button" className={btn} onClick={() => setPanel({ a: null })} data-testid="add-account"><Plus size={13} /> Add account</button>}>
         {accounts.length ? (
           <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))' }}>
-            {[...accounts].sort((x, y) => Number(isPaper(x, accounts)) - Number(isPaper(y, accounts))).map(a => (
+            {[...accounts].sort((x, y) => (rank(x) - rank(y)) || (Number(isPaper(x, accounts)) - Number(isPaper(y, accounts)))).map(a => (
               <AccountCard key={a.id} a={a} accounts={accounts} twsId={twsOf[a.id] || (a.twsAccount || null)}
                 s={twsOf[a.id] && summary.accounts ? summary.accounts[twsOf[a.id]] : null}
-                onEdit={x => setPanel({ a: x })} onUseNetLiq={useNetLiq} />
+                onEdit={x => { loadOpen(); setPanel({ a: x }); }} onUseNetLiq={useNetLiq} />
             ))}
           </div>
         ) : <p className="text-sm" style={{ color: C.muted }}>No accounts yet. Add one to track trades, sizing and limits per account.</p>}
       </Section>
 
       <Section id="risk" title="Risk and sizing" sub="percentages of each account's live bankroll, with the dollars beside them">
-        {accounts.map(a => <RiskRow key={a.id} a={a} accounts={accounts} onSave={saveRisk} saving={saving} />)}
+        {liveAccounts(accounts).map(a => <RiskRow key={a.id} a={a} accounts={accounts} onSave={saveRisk} saving={saving} />)}
         <div className="text-[12px] mt-2" style={{ color: C.faint }}>The preview counts the whole max loss as the bad day; the Engine's CVaR is the same or lower, so it may allow more.</div>
       </Section>
 
@@ -511,7 +546,7 @@ export default function SettingsPage({ authenticated, onLogin, accounts: account
           : <div className="text-[13px]" style={{ color: C.muted }}>No accounts.</div>}
       </Section>
 
-      {panel && <AccountPanel a={panel.a} accounts={accounts} twsSeen={twsSeen} saving={saving} onClose={() => setPanel(null)} onSave={savePanel} />}
+      {panel && <AccountPanel a={panel.a} accounts={accounts} twsSeen={twsSeen} open={panel.a ? openBy[panel.a.id] || 0 : 0} saving={saving} onClose={() => setPanel(null)} onSave={savePanel} />}
     </div>
   );
 }

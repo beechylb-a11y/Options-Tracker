@@ -3,6 +3,7 @@
 // magic strings scattered across pages.
 import { filterByAccount } from './format';
 import { sessionDateOf } from '../engine/session';
+import { isArchivedId } from './accountStatus';
 
 export const COL = {
   ENTRY_DATE: 'Entry Date',
@@ -26,13 +27,18 @@ export const BA_RED = 65;     // red under 65%, amber 65–75 (was 40)
 // distorts real-money P&L / batting average / streaks. The Account column
 // stores account *ids*, so resolve PaperTrade's id by name (fallback to the
 // literal string for any legacy rows tagged by name).
-export function isAggExcluded(accountId, accounts = []) {
+export function isPaperAccount(accountId, accounts = []) {
   const id = accountId || '';
   if (id === 'PaperTrade') return true;
   if (id.toLowerCase().startsWith('papertrade')) return true;
   return accounts.some(a =>
     a.id === id && (a.name || '').toLowerCase() === 'papertrade'
   );
+}
+// Left out of "All accounts": paper, and any archived account (Dec 2026,
+// utils/accountStatus.js). Hidden accounts are counted as normal.
+export function isAggExcluded(accountId, accounts = []) {
+  return isPaperAccount(accountId, accounts) || isArchivedId(accountId || '', accounts);
 }
 
 // Filter tracker rows by account. When viewing all accounts, agg-excluded
