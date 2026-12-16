@@ -26,6 +26,9 @@ import { STATUS } from '../engine/fills';
 import { alpha } from '../utils/theme';
 import { accountColor, accountName, useAccountsList } from '../utils/accountColors';
 import { recordMarks } from '../live/markLog';
+import { MarketTile, TodayTile } from './BoardHeaderTiles';
+import { tilesShown } from '../utils/headerStore';
+import { useVisionOn } from './ThemeToggle';
 
 const money = v => (v == null || !isFinite(v) ? '—' : (v >= 0 ? '+$' : '−$') + Math.abs(Math.round(v)).toLocaleString());
 const n = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
@@ -507,6 +510,10 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
     return () => ro.disconnect();
   }, []);
   const narrow = w < 900;
+  // Vision: the market and today tiles live here, and the page header drops the
+  // same chips while this board is on screen. (Dec 2026.)
+  const vision = useVisionOn();
+  useEffect(() => (vision ? tilesShown() : undefined), [vision]);
   const accounts = useAccountsList();
   // IV since entry per trade (Nov 2026): a chip only when the move is big for that trade.
   const volByKey = useVolWatch(null).byKey || {};
@@ -521,9 +528,13 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
   const actRows = sorted.filter(r => needsAction(r.action) || r.action === 'watch');
   const act = actRows.length;
   const first = actRows[0];
+  // A position with no verdict yet (no check-up, no live price) is not "inside its plan".
+  const heldRows = rows.filter(r => !r.working);
+  const held = heldRows.length;
+  const unjudged = heldRows.filter(r => r.action === 'open' || r.action === 'unknown').length;
   // Header as tiles (Dec 2026): each figure in its own well, the risk as a bar
   // against the cap, and the position to look at first by name.
-  const tile = { flex: '1 1 180px', minWidth: 0, padding: '10px 14px', borderRadius: 14, background: C.bg, border: `1px solid ${C.line}` };
+  const tile = { flex: '1 1 170px', minWidth: 0, padding: '10px 14px', borderRadius: 14, background: C.bg, border: `1px solid ${C.line}` };
   const cap$ = { fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey, fontWeight: 700 };
   const big = { fontSize: 22, fontWeight: 800, lineHeight: 1.2, marginTop: 2 };
   const subS = { fontSize: 12, color: C.grey, marginTop: 2 };
@@ -543,6 +554,8 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
         </span>
       </div>
       <div data-testid="board-tiles" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        {vision && <MarketTile style={tile} capStyle={cap$} bigStyle={big} subStyle={subS} />}
+        {vision && <TodayTile style={tile} capStyle={cap$} bigStyle={big} subStyle={subS} />}
         <div style={tile} data-testid="board-total-pnl">
           <div style={cap$}>Open P&L</div>
           <div className="mono" style={{ ...big, color: !live.length ? C.grey : pnl >= 0 ? C.green : C.red }}>{live.length ? money(pnl) : '—'}</div>
@@ -563,6 +576,11 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
             <>
               <div data-testid="board-first" style={{ ...big, fontSize: 18, color: firstCol, display: 'flex', alignItems: 'center', gap: 6 }}><AlertTriangle size={16} /> {first.underlying} · {String(first.label || '').toLowerCase()}</div>
               <div style={subS}>{act} need{act === 1 ? 's' : ''} a look{actRows[1] ? ` · then ${actRows[1].underlying}` : ''}</div>
+            </>
+          ) : unjudged > 0 ? (
+            <>
+              <div data-testid="board-unjudged" style={{ ...big, fontSize: 18, color: C.grey }}>{checking ? 'Checking…' : 'Not checked'}</div>
+              <div style={subS}>{unjudged} of {held} without a live verdict</div>
             </>
           ) : (
             <>
