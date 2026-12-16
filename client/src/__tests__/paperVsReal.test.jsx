@@ -29,6 +29,29 @@ describe('splitting the two books', () => {
   });
 });
 
+describe('a ticket with no account', () => {
+  // 16 Dec 2026: four June tickets had a blank Account. The per-account read lets a
+  // blank through for every account, so each was counted once per real account
+  // (4 x 3 = "12 real-money trades") and once more on paper.
+  const rows = [row('papertrade-1', 1, 100), row('bsf-1', 2, 50), row('', 3, -62), row(null, 4, -445)];
+  const accts = [...ACCTS, { id: 'mbt-1', name: 'MBT' }, { id: 'ibkr-1', name: 'IBKR' }];
+  it('is counted on neither side, however many accounts there are', () => {
+    const { paper, real, untagged } = splitPaperReal(rows, accts);
+    expect(paper.map(t => t.ref)).toEqual(['1']);
+    expect(real.map(t => t.ref)).toEqual(['2']);
+    expect(untagged).toBe(2);
+  });
+  it('is named on the card rather than dropped silently', () => {
+    expect(paperVsReal(rows, accts).untagged).toBe(2);
+    render(<PaperVsRealCard tradeLog={rows} accounts={accts} />);
+    expect(screen.getByTestId('pvr-untagged').textContent).toMatch(/2 closed trades have no account/);
+  });
+  it('says nothing when every ticket is tagged', () => {
+    render(<PaperVsRealCard tradeLog={rows.slice(0, 2)} accounts={accts} />);
+    expect(screen.queryByTestId('pvr-untagged')).toBeNull();
+  });
+});
+
 describe('a side’s record', () => {
   const rows = [row('bsf-1', 1, 200), row('bsf-1', 2, -100), row('bsf-1', 3, 50, 1000, { 'Entry Slippage': '0.08' })];
   it('counts the trades the way the rest of the app does, and carries slippage across', () => {

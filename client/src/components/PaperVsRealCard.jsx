@@ -61,6 +61,12 @@ export default function PaperVsRealCard({ tradeLog = [], accounts = [] }) {
         </tbody>
       </table>
       <p data-testid="pvr-read" style={{ margin: 0, fontSize: 13, color: c.ready && c.gap && c.gap.real ? C.amber : C.text }}>{read}</p>
+      {c.untagged > 0 && (
+        <p data-testid="pvr-untagged" style={{ margin: 0, fontSize: 12.5, color: C.amber }}>
+          {c.untagged} closed trade{c.untagged === 1 ? ' has' : 's have'} no account and {c.untagged === 1 ? 'is' : 'are'} counted
+          on neither side. Tag {c.untagged === 1 ? 'it' : 'them'} in Settings › Data.
+        </p>
+      )}
       {mixNote && <p data-testid="pvr-mix" style={{ margin: 0, fontSize: 12.5, color: C.grey }}>{mixNote}</p>}
       {!c.ready && (
         <p style={{ margin: 0, fontSize: 12.5, color: C.grey }}>
