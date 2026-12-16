@@ -14,12 +14,15 @@ import React, { useEffect, useState } from 'react';
 import FreshDot from './FreshDot';
 import { useLiveWatch, useLegKeys, useLiveQuotes, useFreshness, useLiveConnection } from '../live/useLive';
 import { comboQuote, freshnessOf } from '../live/liveStore';
+import { fillCost, fillCostText } from '../engine/fillCost.js';
+import { maxLossPerCt } from '../engine/shadow.js';
 import { bridgeBase } from '../live/liveFeed';
 import { marketClock } from '../engine/marketClock';
 
 const C = { green: 'var(--c-3fb950)', red: 'var(--c-f85149)', amber: 'var(--c-d29922)', blue: 'var(--c-58a6ff)',
   grey: 'var(--c-8b949e)', soft: 'var(--c-a8b2be)', text: 'var(--c-e6edf3)', line: 'var(--c-30363d)', line2: 'var(--c-21262d)', bg: 'var(--c-0d1117)' };
 const MONO = 'JetBrains Mono, SF Mono, Menlo, monospace';
+const FILL_TONE = { ok: 'var(--c-8b949e)', warn: 'var(--c-d29922)', bad: 'var(--c-f85149)' };
 const CAPS = { fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey };
 const ACCT_KEY = 'stage-account-v1';
 const HDR = { 'ngrok-skip-browser-warning': '1', 'Content-Type': 'application/json' };
@@ -50,6 +53,10 @@ export function LiveCombo({ underlying, legs, entry, isCredit }) {
   const s = isCredit ? 1 : -1;
   const sideTxt = v => `${Math.abs(v).toFixed(2)} ${v * s >= 0 ? (isCredit ? 'cr' : 'db') : (isCredit ? 'db' : 'cr')}`;
   const edge = Number.isFinite(entry) ? Math.round((entry - c.mid * s) * 100) / 100 : null;
+  // What the spread costs against what the structure can lose: the one number the
+  // ThetaData work kept pointing at, and the ticket never showed (16 Dec 2026).
+  const risk = Number.isFinite(entry) ? maxLossPerCt(watch, isCredit ? entry : -entry) : null;
+  const fc = fillCost(c, risk);
   return (
     <div data-testid="live-combo" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', textAlign: 'center' }}>
@@ -60,6 +67,15 @@ export function LiveCombo({ underlying, legs, entry, isCredit }) {
           </div>
         ))}
       </div>
+      {fc && (
+        <div style={{ display: 'flex', justifyContent: 'center' }}>
+          <span data-testid="fill-cost" title="The whole bid-ask width: half to get in, half to get out, against what one contract can lose."
+            style={{ padding: '3px 10px', borderRadius: 999, fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap',
+              border: `1px solid ${FILL_TONE[fc.tone]}`, color: FILL_TONE[fc.tone] }}>
+            Fill cost {fillCostText(fc)}
+          </span>
+        </div>
+      )}
       <div style={{ ...box, justifyContent: 'center', color: C.soft, fontSize: 12.5 }}>
         <FreshDot state={fresh} ts={oldest} />
         {edge != null && <span data-testid="live-combo-edge">{limitVsMid(entry, edge, isCredit)}</span>}

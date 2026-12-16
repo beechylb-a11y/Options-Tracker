@@ -19,6 +19,7 @@ import { storyTrades, normStrategy, verdictTrades, verdictConf } from '../utils/
 import { StoryCard, EdgeBars, CalibrationBars, RHistogram, StructureGrid } from '../components/StoryViews';
 import AutotrackCard from '../components/AutotrackCard';
 import HoldShadowCard from '../components/HoldShadowCard';
+import PaperVsRealCard from '../components/PaperVsRealCard';
 import HonestyPanel from '../components/HonestyPanel';
 import RiskRatioPanel, { useBenchmarks } from '../components/RiskRatioPanel';
 import { monthsNeeded } from '../utils/riskRatios';
@@ -110,6 +111,7 @@ export default function Analytics({ authenticated, account, accounts = [] }) {
     { id: 'capture', label: 'Capture', icon: Layers },
     { id: 'verdicts', label: 'Engine verdicts', icon: Activity },
     { id: 'fills', label: 'Fills', icon: Activity },
+    { id: 'paper', label: 'Paper vs real', icon: Layers },
   ];
 
   return (
@@ -137,6 +139,7 @@ export default function Analytics({ authenticated, account, accounts = [] }) {
       {section === 'decay' && <DTEAnalysis closed={closed} />}
       {section === 'rolling' && <RollingStats closed={closed} account={account} accounts={accounts} />}
       {section === 'capture' && <><CaptureTracker account={account} /><HoldShadowCard account={account} /></>}
+      {section === 'paper' && <PaperVsRealCard tradeLog={tradeLog} accounts={accounts} />}
       {section === 'verdicts' && <ShadowVerdicts account={account} />}
       {section === 'fills' && <FillQuality account={account} />}
     </div>
