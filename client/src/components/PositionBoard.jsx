@@ -26,8 +26,7 @@ import { STATUS } from '../engine/fills';
 import { alpha } from '../utils/theme';
 import { accountColor, accountName, useAccountsList } from '../utils/accountColors';
 import { recordMarks } from '../live/markLog';
-import { MarketTile, TodayTile } from './BoardHeaderTiles';
-import { tilesShown } from '../utils/headerStore';
+import { boardShown, setBoardSummary } from '../utils/headerStore';
 import { useVisionOn } from './ThemeToggle';
 
 const money = v => (v == null || !isFinite(v) ? '—' : (v >= 0 ? '+$' : '−$') + Math.abs(Math.round(v)).toLocaleString());
@@ -510,10 +509,10 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
     return () => ro.disconnect();
   }, []);
   const narrow = w < 900;
-  // Vision: the market and today tiles live here, and the page header drops the
-  // same chips while this board is on screen. (Dec 2026.)
+  // Vision: the summary tiles live in the page header, which is always on screen;
+  // the board is the trades alone and hands the header its figures. (Dec 2026.)
   const vision = useVisionOn();
-  useEffect(() => (vision ? tilesShown() : undefined), [vision]);
+  useEffect(() => boardShown(), []);
   const accounts = useAccountsList();
   // IV since entry per trade (Nov 2026): a chip only when the move is big for that trade.
   const volByKey = useVolWatch(null).byKey || {};
@@ -542,6 +541,12 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
   const riskPct = cap ? Math.round(risk / cap * 100) : null;
   const riskCol = riskPct == null ? C.blue : riskPct > 100 ? C.red : riskPct > 80 ? C.amber : C.blue;
   const firstCol = first ? (TONES[first.tone] || C.amber) : C.grey;
+  const sumSig = [rows.length, held, live.length, Math.round(pnl), Math.round(risk), cap || 0, act, first ? first.key + first.action : '', unjudged, checking ? 1 : 0].join('|');
+  useEffect(() => {
+    setBoardSummary({ rows: rows.length, held, working: rows.length - held, priced: live.length, pnl, risk, cap: cap || null, act,
+      first: first ? { underlying: first.underlying, label: String(first.label || '').toLowerCase(), tone: first.tone } : null,
+      second: actRows[1] ? actRows[1].underlying : null, unjudged, checking: !!checking });
+  }, [sumSig]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="card" ref={ref} data-testid="position-board">
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
@@ -553,9 +558,7 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
             <RefreshCw size={14} className={checking ? 'animate-spin' : ''} /></button>}
         </span>
       </div>
-      <div data-testid="board-tiles" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
-        {vision && <MarketTile style={tile} capStyle={cap$} bigStyle={big} subStyle={subS} />}
-        {vision && <TodayTile style={tile} capStyle={cap$} bigStyle={big} subStyle={subS} />}
+      {!vision && <div data-testid="board-tiles" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
         <div style={tile} data-testid="board-total-pnl">
           <div style={cap$}>Open P&L</div>
           <div className="mono" style={{ ...big, color: !live.length ? C.grey : pnl >= 0 ? C.green : C.red }}>{live.length ? money(pnl) : '—'}</div>
@@ -596,7 +599,7 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
             <div style={subS}>from earlier tickets in the chain</div>
           </div>
         )}
-      </div>
+      </div>}
       {!narrow && rows.length > 0 && (
         <div data-testid="board-heads" aria-hidden="true" style={{ display: 'grid', gap: 16, padding: '0 14px 6px 18px', fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey,
           gridTemplateColumns: '120px minmax(230px, 1.5fr) minmax(170px, 1fr) minmax(170px, 1fr) minmax(140px, 0.8fr) 176px' }}>
