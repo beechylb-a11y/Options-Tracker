@@ -105,6 +105,41 @@ export function testCandidate(c, outs, { boot = CAND45_BOOT, seed = 45 } = {}) {
   return res;
 }
 
+// ── Wing width, measured in dollars (16 Dec 2026) ──
+//
+// The strike study reported R, and R = result ÷ max loss, so a wider wing improves the
+// ratio by growing its denominator. On the study's own 20Δ condor rows the dollar result
+// barely moved — −$91 a contract at 0.2 wings, −$104 at 0.5, −$82 at 1.0 — while the
+// capital at risk went from $1,304 to $6,989 and the fill cost fell only $68 → $58. So
+// this is judged in dollars per contract, never in R, and it proposes nothing until the
+// outcome says so: a cheaper fill is not a reason to risk five times the capital.
+export const WING_PAIRS_N = 40;        // paired fill-cost readings before it reports
+export const WING_PAIR_DAYS = 8;
+export const WING_FACTOR_TEXT = 'twice as wide';
+
+/** Paired wing readings on rows that carry one. */
+export function wingPairs(rows) {
+  return (rows || []).map(r => {
+    const w = r && r.inputs && r.inputs.wingTest;
+    if (!w || !w.base || !w.alt || !Number.isFinite(w.dSpread)) return null;
+    return { row: r, factor: w.alt.factor, dSpread: w.dSpread, dRisk: Number.isFinite(w.dRisk) ? w.dRisk : null,
+      basePct: w.base.spreadPct, altPct: w.alt.spreadPct };
+  }).filter(Boolean);
+}
+
+/** What the wider wing costs and saves, per contract, and the outcome once there is one. */
+export function wingReport(rows) {
+  const pairs = wingPairs(rows);
+  const days = new Set(pairs.map(p => String(p.row.session_date))).size;
+  if (pairs.length < WING_PAIRS_N || days < WING_PAIR_DAYS) return { ready: false, n: pairs.length, days, need: WING_PAIRS_N };
+  const med = xs => { const s = [...xs].sort((a, b) => a - b); return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+  const saving = -med(pairs.map(p => p.dSpread));                 // a lower spread is a saving
+  const extra = med(pairs.filter(p => p.dRisk != null).map(p => p.dRisk));
+  const outs = pairs.map(p => outcomeOf(p.row, 'real')).filter(o => o && Number.isFinite(o.R));
+  return { ready: true, n: pairs.length, days, factor: pairs[0].factor, saving: +saving.toFixed(2),
+    extra: Number.isFinite(extra) ? Math.round(extra) : null, settled: outs.length };
+}
+
 /** The three candidates on the book's settled 45DTE verdicts → { suggestions, waiting }. */
 export function candidates45(rows) {
   const outs = (rows || []).filter(r => r && r.engine === '45DTE' && !isCollapsedLegs(r.legs)).map(r => outcomeOf(r, 'real')).filter(o => o && Number.isFinite(o.R));
@@ -119,5 +154,16 @@ export function candidates45(rows) {
       evidence: (t.best === t.none ? `On the earlier ${t.train.all.n} settled 45DTE verdicts no limit beat taking them all.`
         : `The limit that looked best on the earlier ${t.train.all.n} did not hold on the latest ${t.test.all.n} (${Math.round(t.bootShare * 100)}% of resamples; 95% needed).`) + ` ${c.prior}` });
   }
+  // Wing width: reported as a reading, not a proposal. The dollar outcome decides, and
+  // no 45DTE track has finished long enough to give one yet.
+  const w = wingReport(rows);
+  if (!w.ready) waiting.push({ what: `45DTE wing width, ${WING_FACTOR_TEXT} against the engine's own`, n: w.n, need: WING_PAIRS_N });
+  else suggestions.push({ id: 'wing45', tone: 'keep',
+    title: `Keep 45DTE wings where they are until the wider ones earn their capital`,
+    evidence: `${w.n} structures over ${w.days} trading days, each quoted at both widths in the same minute: the ${w.factor}× wing saved `
+      + `$${w.saving.toFixed(2)} a contract to fill${w.extra != null ? ` and put $${w.extra.toLocaleString('en-US')} more at risk` : ''}. `
+      + `${w.settled ? `${w.settled} have a finished track; ` : 'None has a finished track yet; '}`
+      + `the dollar result decides this, not R — R divides by max loss, so a wider wing flatters it by growing the denominator. `
+      + `Backtest, Dec 2021–Nov 2026, 20Δ condor: −$91 a contract at 0.2 wings, −$104 at 0.5, −$82 at 1.0, on $1,304 to $6,989 of capital.` });
   return { suggestions, waiting };
 }
