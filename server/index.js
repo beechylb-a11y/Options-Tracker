@@ -696,12 +696,16 @@ app.post('/api/shadow', requireAuth, async (req, res) => {
   try { res.json({ ok: true, ...(await upsertShadow(req.body || {})) }); }
   catch (err) { res.status(400).json({ error: err.message }); }
 });
+// An archived account is left out of All accounts here too (Dec 2026): the tracker, the
+// engine history and the stats already drop it, and the verdict analytics were the last
+// place it still counted. Asking for that account by name still returns its rows.
+const archivedNow = async () => [...archivedIds(await getAccounts())];
 app.get('/api/shadow', requireAuth, async (req, res) => {
-  try { res.json(await listShadow({ account: req.query.account, unsettled: req.query.unsettled === '1', limit: req.query.limit })); }
+  try { res.json(await listShadow({ account: req.query.account, unsettled: req.query.unsettled === '1', limit: req.query.limit, excludeAccounts: await archivedNow() })); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 app.get('/api/hold-shadows', requireAuth, async (req, res) => {
-  try { res.json(await listHoldShadows({ account: req.query.account })); }
+  try { res.json(await listHoldShadows({ account: req.query.account, excludeAccounts: await archivedNow() })); }
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 app.post('/api/shadow/settle', requireAuth, async (req, res) => {

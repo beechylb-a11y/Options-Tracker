@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { excludeAccountsClause } from './accountStatus.js';
 import { unitsFromTicket, resolveClosePnl } from '../client/src/utils/commission.js';
 
 // ================================================================
@@ -1573,9 +1574,12 @@ export async function upsertShadow(v) {
     on conflict (sig) do update set ${upd}, last_seen = now() returning id, category`, [v.sig, ...vals]);
   return rows[0];
 }
-export async function listShadow({ account, unsettled, limit } = {}) {
+export async function listShadow({ account, unsettled, limit, excludeAccounts } = {}) {
   const where = [], args = [];
   if (account && account !== 'all') { args.push(account); where.push(`account = $${args.length}`); }
+  // Archived accounts are left out of All accounts (Dec 2026), the way the tracker and
+  // the engine history already leave them out. A row with no account is kept.
+  else { const c = excludeAccountsClause(args, excludeAccounts); if (c) where.push(c); }
   if (unsettled) where.push("(settled_at is null or managed_at is null or (engine = '0DTE' and learned_at is null))");
   args.push(Math.min(5000, Number(limit) || 1000));
   const { rows } = await q(`select * from options.shadow_verdicts ${where.length ? 'where ' + where.join(' and ') : ''}
@@ -1584,11 +1588,12 @@ export async function listShadow({ account, unsettled, limit } = {}) {
 }
 // Shadow holds (Dec 2026): closed 45DTE winners the Mac keeps pricing to expiry
 // (client/src/engine/holdShadow.js). Empty until the table exists.
-export async function listHoldShadows({ account } = {}) {
+export async function listHoldShadows({ account, excludeAccounts } = {}) {
   const { rows: t } = await q(`select 1 from information_schema.tables where table_schema = 'options' and table_name = 'hold_shadows'`);
   if (!t.length) return [];
   const args = [], where = [];
   if (account && account !== 'all') { args.push(account); where.push(`account = $${args.length}`); }
+  else { const c = excludeAccountsClause(args, excludeAccounts); if (c) where.push(c); }
   const { rows } = await q(`select ticket_ref, account, underlying, strategy, legs, expiry, close_by, entry_net, contracts, closed_at,
       close_price, realised_pnl, close_reason, outcome, done, updated_at
     from options.hold_shadows ${where.length ? 'where ' + where.join(' and ') : ''} order by closed_at desc, ticket_ref desc limit 500`, args);

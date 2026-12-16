@@ -37,3 +37,16 @@ export function archiveBlocks(prev, next, counts) {
     .filter(a => statusOf(a) === 'archived' && was.get(a.id) !== 'archived' && (counts[a.id] || 0) > 0)
     .map(a => ({ id: a.id, name: a.name || a.id, open: counts[a.id] }));
 }
+
+/**
+ * The "leave archived out" fragment for a list query, or '' when there is nothing to
+ * leave out. Pushes its parameter onto `args` and returns SQL that keeps a row with no
+ * account. It lives here rather than in db.js so the client suite can test it: db.js
+ * imports `pg`, which the client tests run without.
+ */
+export function excludeAccountsClause(args, excludeAccounts) {
+  const ids = (excludeAccounts || []).filter(Boolean);
+  if (!ids.length) return '';
+  args.push(ids);
+  return `(account is null or account <> all($${args.length}::text[]))`;
+}
