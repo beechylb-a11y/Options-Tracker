@@ -11,7 +11,10 @@
 import { tradingSession } from '../engine/session.js';
 import { nearestExpiry, addDaysYmd, dteBetween, fridaysFrom, timeSpreadDefaults } from './expiries.js';
 import { shadowLegs, withLegExpiries } from '../engine/shadow.js';
-import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen, twsGreeksOf, sumGreeks } from '../engine/scanShadow.js';
+import { scanShadowRow, snapLegs, comboFromQuotes, quoteKey, usSessionOpen, twsGreeksOf, sumGreeks, widenWings } from '../engine/scanShadow.js';
+
+/** The wider wing the 45DTE pair is measured against: twice the engine's own. */
+export const WING_FACTOR = 2;
 
 const HDR = { 'ngrok-skip-browser-warning': '1' };
 
@@ -71,7 +74,7 @@ export function quotesFor(map, underlying, expiry) {
  */
 export async function recordScanResults({ mode, results, bridgeUrl = '', post, source, account = '', scanAt = new Date(),
   fetchImpl = (typeof fetch !== 'undefined' ? fetch : null), engineCommit = null, rulesHash = null, now = new Date(),
-  greeks = false, greeksBudgetMs = 120000 } = {}) {
+  greeks = false, greeksBudgetMs = 120000, wingFactor = WING_FACTOR } = {}) {
   const is0 = mode === '0dte';
   // Outside the cash session a scan prices off the last close and dates itself to the
   // next session: nothing honest to record.
@@ -111,14 +114,26 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
       if (legs.length !== item.result.legs.length) { errors.push(`${item.underlying}: ${strat.toLowerCase()} legs not readable`); continue; }
       legs = withLegExpiries(legs, item.result.legs, { near: expiry, far });
     }
-    let snap = null;
+    let snap = null, listed = null;
     if (bridgeUrl && fetchImpl) {
       const strikesOf = e => getJson(fetchImpl, `${bridgeUrl}/api/listed-strikes?underlying=${encodeURIComponent(item.underlying)}&expiry=${e}`, 35000);
       const ls = await strikesOf(expiry);
       const lsFar = far ? await strikesOf(far) : null;
-      if (!ls.error && !(lsFar && lsFar.error)) { snap = snapLegs(legs, ls, Number(item.data.price), 0.005, lsFar); legs = snap.legs; }
+      if (!ls.error && !(lsFar && lsFar.error)) { snap = snapLegs(legs, ls, Number(item.data.price), 0.005, lsFar); legs = snap.legs; listed = ls; }
     }
-    plans.push({ item, expiry, far, dte, legs, snap, rank: ranked.indexOf(item) + 1 });
+    plans.push({ item, expiry, far, dte, legs, snap, listed, rank: ranked.indexOf(item) + 1 });
+  }
+  // Wing-width pair (16 Dec 2026): for a 45DTE wing structure, the same legs with the
+  // longs pushed WING_FACTOR further out, snapped to listed strikes, quoted in the same
+  // request. Recorded beside the real row for the dollar comparison; never traded.
+  if (!is0) for (const p of plans) {
+    if (p.snap && !p.snap.ok) continue;
+    const wide = widenWings(p.legs, wingFactor);
+    if (!wide) continue;
+    const snap = p.listed ? snapLegs(wide, p.listed, Number(p.item.data.price), 0.02) : null;
+    const legs = snap ? snap.legs : wide;
+    if (snap && !snap.ok) continue;                 // a wing that isn't listed: skip the pair
+    p.alt = { legs, factor: wingFactor };
   }
   // One quote request for the whole scan, legs deduped.
   let qmap = new Map(), quoteErr = null;
@@ -126,7 +141,7 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
     const seen = new Set(), contracts = [];
     for (const p of plans) {
       if (p.snap && !p.snap.ok) continue;               // structure would change: don't quote it
-      for (const l of p.legs) {
+      for (const l of [...p.legs, ...(p.alt ? p.alt.legs : [])]) {
         const e = l.expiry || p.expiry;
         const k = `${p.item.underlying}|${e}|${l.strike}|${l.right}`;
         if (!seen.has(k)) { seen.add(k); contracts.push({ underlying: p.item.underlying, expiry: e, strike: l.strike, right: l.right }); }
@@ -165,8 +180,10 @@ export async function recordScanResults({ mode, results, bridgeUrl = '', post, s
   let recorded = 0, failed = 0, quoted = 0, duplicates = 0;
   for (const p of plans) {
     const quote = p.snap && !p.snap.ok ? null : comboFromQuotes(p.legs, quotesFor(qmap, p.item.underlying, p.expiry));
+    const altQuote = p.alt ? comboFromQuotes(p.alt.legs, quotesFor(qmap, p.item.underlying, p.expiry)) : null;
     const row = scanShadowRow({ mode, item: p.item, legs: p.legs, expiry: p.expiry, session, quote: quote && quote.ok ? quote : null,
-      source, scanAt, rank: p.rank, of: ranked.length, account, engineCommit, rulesHash, snap: p.snap, dte: p.dte, greeks: greekMap.get(p) || null });
+      source, scanAt, rank: p.rank, of: ranked.length, account, engineCommit, rulesHash, snap: p.snap, dte: p.dte, greeks: greekMap.get(p) || null,
+      wingAlt: p.alt && altQuote && altQuote.ok ? { ...p.alt, quote: altQuote } : null });
     if (!row) continue;
     if (row.entrySource === 'quote') quoted++;
     rows.push(row);

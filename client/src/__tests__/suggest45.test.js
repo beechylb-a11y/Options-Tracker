@@ -42,7 +42,9 @@ describe('the test', () => {
     const c = candidates45(rows);
     expect(c.suggestions).toEqual([]);
     expect(c.waiting.find(w => /fill-cost/.test(w.what))).toMatchObject({ n: 20, need: CAND45_N });
-    expect(c.waiting.length).toBe(3);
+    // the three candidates, plus the wing-width reading (16 Dec 2026), which these rows carry none of
+    expect(c.waiting.length).toBe(4);
+    expect(c.waiting.find(w => /wing width/.test(w.what))).toMatchObject({ n: 0 });
   });
   it('proposes a fill-cost limit when wide spreads lose in both the earlier and the latest verdicts', () => {
     // Every second verdict has a wide spread (10% of max loss) and loses; the tight ones win.

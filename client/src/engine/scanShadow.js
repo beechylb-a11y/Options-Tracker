@@ -232,8 +232,52 @@ export function score45WithGreeks({ item, legs, entryNet, strategy, dte, greeks 
  * @param o.greeks    twsGreeksOf() / sumGreeks() for these legs, or null
  * @returns payload, or null when the result has no legs or no price
  */
+/**
+ * The same structure with its long wings pushed `factor` times further out — the long
+ * legs only, the shorts untouched — or null when the legs are not a clean wing shape.
+ *
+ * Measuring a wing width (16 Dec 2026): the strike study reported in R, and R divides by
+ * max loss, so a wider wing flatters the ratio by growing the denominator. On the study's
+ * own rows a 20Δ condor lost about the same dollars at every wing (−$91 at 0.2, −$104 at
+ * 0.5, −$82 at 1.0) while the capital at risk went from $1,304 to $6,989. So the question
+ * is a dollar one, and the part that moves — what the fill costs — can be measured at the
+ * scan itself, on the same name in the same minute, with no wait for the outcome.
+ */
+export function widenWings(legs, factor = 2) {
+  if (!Array.isArray(legs) || !legs.length || !(factor > 1)) return null;
+  if (legs.some(l => l.expiry)) return null;                 // time spreads have no wing
+  const out = [];
+  for (const right of ['P', 'C']) {
+    const side = legs.filter(l => String(l.right).toUpperCase() === right);
+    if (!side.length) continue;
+    if (side.length !== 2) return null;
+    const short = side.find(l => l.qty < 0), long = side.find(l => l.qty > 0);
+    if (!short || !long || Math.abs(short.qty) !== Math.abs(long.qty)) return null;
+    const w = Math.abs(Number(long.strike) - Number(short.strike));
+    if (!(w > 0)) return null;
+    const dir = Number(long.strike) < Number(short.strike) ? -1 : 1;
+    out.push({ ...short }, { ...long, strike: r2(Number(short.strike) + dir * w * factor) });
+  }
+  return out.length === legs.length ? out.sort((a, b) => a.strike - b.strike) : null;
+}
+
+/** What one wing width cost to open, per contract, from its quote. */
+function wingArm(legs, quote, factor) {
+  const q = quote && quote.ok ? quote : null;
+  if (!q) return null;
+  const risk = riskPerCt({ legs, entry_net: q.open });
+  const short = legs.find(l => l.qty < 0), long = legs.find(l => l.qty > 0 && String(l.right).toUpperCase() === String(short && short.right).toUpperCase());
+  return {
+    factor, width: short && long ? r2(Math.abs(Number(long.strike) - Number(short.strike))) : null,
+    open: q.open, mid: q.mid, spread: q.spread,
+    spreadDollars: r2(q.spread * 100),                       // the natural width, per contract
+    risk: risk != null ? r2(risk) : null,
+    spreadPct: risk > 0 ? +(q.spread * 100 / risk * 100).toFixed(2) : null,
+  };
+}
+
 export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote, source, scanAt = new Date(), rank = null, of = null,
-  account = '', engineCommit = null, rulesHash = null, snap = null, dte = null, greeks = null } = {}) {
+  account = '', engineCommit = null, rulesHash = null, snap = null, dte = null, greeks = null, wingAlt = null } = {}) {
   const result = item && item.result;
   if (!result || !Array.isArray(result.legs) || !result.legs.length) return null;
   const is0 = mode === '0dte';
@@ -286,6 +330,15 @@ export function scanShadowRow({ mode, item, legs: legsIn, expiry, session, quote
     confidence = scanConfidence({ mode, item, legs, net: entryNet, strategy, dte: days, quoted: !!q });
   } catch (e) { confidence = null; }
   inputs.confidence = confidence;
+  // Wing width, paired (16 Dec 2026): the same structure quoted at its own wing and at a
+  // wider one, same name, same minute, so market direction cancels and the fill cost —
+  // the only thing the strike study found moving — can be read in dollars per contract
+  // long before any track finishes. Recorded, never traded; nothing here changes a verdict.
+  if (!is0 && wingAlt && wingAlt.legs) {
+    const base = wingArm(legs, q, 1), alt = wingArm(wingAlt.legs, wingAlt.quote, wingAlt.factor);
+    if (base && alt) inputs.wingTest = { v: 1, base, alt,
+      dSpread: r2(alt.spreadDollars - base.spreadDollars), dRisk: base.risk != null && alt.risk != null ? r2(alt.risk - base.risk) : null };
+  }
   // TWS greeks (Dec 2026): when autotrack fetched them for these legs, the gamma check
   // runs on TWS's own numbers — the ones the live gate reads — and keeps the modelled
   // reading beside it, so the two can be compared. The row then carries the same
