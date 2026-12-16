@@ -26,6 +26,7 @@ import { captureStats } from '../client/src/engine/capture.js';
 import { parseCSV, processCSV } from './csvParser.js';
 import { finnhubEarnings } from './earnings.js';
 import { realisedItems, withLiveBankroll, stripLive } from './bankroll.js';
+import { statusOf, archivedIds, openCounts, archiveBlocks } from './accountStatus.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -198,9 +199,29 @@ app.get('/api/accounts', requireAuth, async (req, res) => {
   }
 });
 
+// Open positions per account: Settings greys out "Archived" for an account with any.
+async function accountOpenCounts() {
+  const [positions, trackerRows] = await Promise.all([getOpenPositions(), getTradeTracker()]);
+  return openCounts(positions, trackerRows);
+}
+app.get('/api/accounts/open-counts', requireAuth, async (req, res) => {
+  try { res.json(await accountOpenCounts()); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.put('/api/accounts', requireAuth, async (req, res) => {
   try {
-    await saveAccounts(stripLive(req.body.accounts));
+    const next = stripLive(req.body.accounts);
+    // An account with an open position cannot be archived (Dec 2026). Checked here as
+    // well as in Settings, so no other caller can archive around it.
+    const prev = await getAccounts();
+    if (next.some(a => statusOf(a) === 'archived' && statusOf(prev.find(p => p.id === a.id)) !== 'archived')) {
+      const blocks = archiveBlocks(prev, next, await accountOpenCounts());
+      if (blocks.length) {
+        return res.status(409).json({ error: blocks.map(b => `${b.name} has ${b.open} open position${b.open === 1 ? '' : 's'}: close ${b.open === 1 ? 'it' : 'them'} before archiving.`).join(' '), blocks });
+      }
+    }
+    await saveAccounts(next);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -517,7 +538,8 @@ app.get('/api/stats', requireAuth, async (req, res) => {
     if (account && account !== 'all') {
       filtered = [headers, ...trackerRows.slice(1).filter(row => (row[12] || '') === account)];
     } else {
-      filtered = [headers, ...trackerRows.slice(1).filter(row => !isPaperAccountId(row[12]))];
+      const gone = archivedIds(await getAccounts());
+      filtered = [headers, ...trackerRows.slice(1).filter(row => !isPaperAccountId(row[12]) && !gone.has(row[12]))];
     }
     const stats = calculateStats(filtered);
     const config = await getConfig();
@@ -542,7 +564,8 @@ app.get('/api/stats', requireAuth, async (req, res) => {
       const isPaper = (a) =>
         (a.name || '').toLowerCase() === 'papertrade' ||
         (a.id || '').toLowerCase().startsWith('papertrade');
-      const realAccounts = accounts.filter(a => !isPaper(a));
+      // Archived accounts are left out as well (Dec 2026); hidden ones count.
+      const realAccounts = accounts.filter(a => !isPaper(a) && statusOf(a) !== 'archived');
       // Bankroll and limits come from the accounts only (Nov 2026): the old global
       // "Default Risk Configuration" is gone from Settings, so with no real-money
       // account the totals are 0 rather than whatever was last typed there.
@@ -930,7 +953,8 @@ app.get('/api/performance', requireAuth, async (req, res) => {
       data = data.filter(row => (row[12] || '') === account);
     } else {
       // Aggregate view: exclude PaperTrade (same rule as /api/stats)
-      data = data.filter(row => !isPaperAccountId(row[12]));
+      const gone = archivedIds(await getAccounts());
+      data = data.filter(row => !isPaperAccountId(row[12]) && !gone.has(row[12]));
     }
     if (!data.length) return res.json({ byStrategy: {}, byUnderlying: {}, overall: {} });
 

@@ -25,6 +25,7 @@ import { commissionRate, unitsFromTicket, roundTripCommission } from '../utils/c
 import { useBook45 } from '../live/useBook45';
 import { useAccountSummary } from '../components/CapitalPanel';
 import { matchAccount, bpBand } from '../utils/capital';
+import { isArchivedId } from '../utils/accountStatus';
 import { streamPrice, useLiveQuotesEvery } from '../live/streamQuotes';
 const TONE_HEX = { green: 'var(--c-3fb950)', amber: 'var(--c-e3b341)', red: 'var(--c-f85149)', blue: 'var(--c-58a6ff)', grey: 'var(--c-8b949e)' };
 
@@ -718,7 +719,7 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
   }
 
 
-  const accountDecisions = (!account || account === 'all') ? decisions : decisions.filter(d => {
+  const accountDecisions = (!account || account === 'all') ? decisions.filter(d => !isArchivedId(d.Account || '', accounts)) : decisions.filter(d => {
     // d.Account is now populated (Account is col 27 in the Decisions header).
     // _raw[26] is a defensive fallback for tickets written before the header existed.
     const decAccount = d.Account || d._raw?.[26] || '';

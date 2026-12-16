@@ -72,6 +72,8 @@ export const api = {
     method: 'PUT', body: JSON.stringify({ value })
   }),
   getAccounts: () => fetchJSON('/api/accounts'),
+  // { accountId: open positions } — an account with any cannot be archived
+  getAccountOpenCounts: () => fetchJSON('/api/accounts/open-counts'),
   saveAccounts: (accounts) => fetchJSON('/api/accounts', {
     method: 'PUT', body: JSON.stringify({ accounts })
   }),

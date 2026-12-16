@@ -23,6 +23,7 @@ import Knowledgebase from './pages/Knowledgebase';
 import Documents from './pages/Documents';
 import SettingsPage from './pages/Settings';
 import { setAccountsList } from './utils/accountColors';
+import { statusOf } from './utils/accountStatus';
 
 // Nav grouped by workflow. `key` is the keyboard shortcut (guarded against
 // typing in inputs). Tab + account selections persist across reloads.
@@ -142,6 +143,14 @@ export default function App() {
       }).catch(() => {});
     }
   }, [authenticated]);
+  // So does one that has since been hidden or archived: neither can be picked.
+  useEffect(() => {
+    setSelectedAccountState(prev => {
+      if (prev === 'all') return prev;
+      const a = accounts.find(x => x.id === prev);
+      return a && statusOf(a) !== 'active' ? 'all' : prev;
+    });
+  }, [accounts]);
   // The boards name and colour accounts from this shared copy.
   useEffect(() => { setAccountsList(accounts); }, [accounts]);
 

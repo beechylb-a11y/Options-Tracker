@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { accountColor, accountName } from '../utils/accountColors';
-import { isAggExcluded } from '../utils/stats';
+import { isPaperAccount } from '../utils/stats';
 import {
   bpBand, bpUsedPct, bpStatus, cushionPct, cushionTone, matchAccount, bankrollOf, bankrollGap,
   positionCapital, BP_LADDER,
@@ -67,7 +67,7 @@ function BpBar({ used, band, colour }) {
 }
 
 export function AccountCapitalCard({ twsId, s, account, accounts, band }) {
-  const paper = account ? isAggExcluded(account.id, accounts) : !!s.paper;
+  const paper = account ? isPaperAccount(account.id, accounts) : !!s.paper;
   const colour = account ? accountColor(account.id, accounts) : C.muted;
   const used = bpUsedPct(s);
   const status = bpStatus(used, band);
@@ -160,7 +160,7 @@ export default function CapitalPanel({ summary, accounts = [], book = [], risks 
   const all = Object.entries(summary.accounts).map(([twsId, s]) => ({ twsId, s, acct: matchAccount(twsId, accounts) }));
   const picked = !account || account === 'all' ? all : all.filter(x => x.acct && x.acct.id === account);
   // Real accounts first, paper last.
-  picked.sort((a, b) => Number(!!(a.acct ? isAggExcluded(a.acct.id, accounts) : a.s.paper)) - Number(!!(b.acct ? isAggExcluded(b.acct.id, accounts) : b.s.paper)));
+  picked.sort((a, b) => Number(!!(a.acct ? isPaperAccount(a.acct.id, accounts) : a.s.paper)) - Number(!!(b.acct ? isPaperAccount(b.acct.id, accounts) : b.s.paper)));
   const netLiqOf = appId => { const m = all.find(x => x.acct && x.acct.id === appId); return m ? m.s.netLiq : null; };
   const rows = book
     .filter(p => p.live > 0 && (!account || account === 'all' || p.row.account === account))
