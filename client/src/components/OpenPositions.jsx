@@ -63,7 +63,8 @@ export default function OpenPositions({ authenticated, account, compact = false,
   useEffect(() => {
     if (!authenticated || maxOpenRisk != null) return;
     let dead = false;
-    api.getStats(account)
+    // Wrapped, so a missing or throwing call is a quiet miss, not a crashed page.
+    Promise.resolve().then(() => api.getStats(account))
       .then(d => { if (!dead) setCap(Number(d?.config?.maxOpenRisk) || null); })
       .catch(() => {});
     return () => { dead = true; };
@@ -73,7 +74,7 @@ export default function OpenPositions({ authenticated, account, compact = false,
     if (!authenticated) { setLoading(false); return; }
     let dead = false;
     setLoading(true);
-    api.getOpenPositions(account)
+    Promise.resolve().then(() => api.getOpenPositions(account))
       .then(d => { if (!dead) { setRows(Array.isArray(d) ? d.map(withEntryFill) : []); setErr(null); } })
       .catch(e => { if (!dead) setErr(e.message); })
       .finally(() => { if (!dead) setLoading(false); });

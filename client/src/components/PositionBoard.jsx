@@ -180,6 +180,14 @@ export function cushionOf({ legs, spot, credit, breakevens = [] }) {
   return { ok: inside !== false, text: `${d.toFixed(2)} ${inside === false ? 'outside' : 'from'} the ${b.toFixed(2)} break-even · ${pct(d)}%` };
 }
 
+/** A price for a label: two decimals at most, no trailing zeros past the first
+ *  (the stream sends 658.469970703125, which ran off the strip). (Dec 2026.) */
+export function pxLabel(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '';
+  return n.toFixed(2).replace(/0$/, '');
+}
+
 /** Shorts, longs, the green profit zone and price — at a glance. */
 function MiniStrip({ row }) {
   const ref = useRef(null);
@@ -203,7 +211,7 @@ function MiniStrip({ row }) {
   const cush = cushionOf({ legs: row.legs, spot: strip.spot.value, credit: row.ncdPos != null && row.ncdPos > 0, breakevens: strip.breakevens.map(b => b.value) });
   return (
     <div ref={ref} data-testid="board-strip">
-      <svg width={w} height={H} role="img" aria-label={`${row.underlying} ${strip.spot.value} ${strip.spot.inProfit ? 'inside' : 'outside'} the break-evens`}>
+      <svg width={w} height={H} role="img" aria-label={`${row.underlying} ${pxLabel(strip.spot.value)} ${strip.spot.inProfit ? 'inside' : 'outside'} the break-evens`}>
         {strip.zone && <rect x={X(strip.zone.x0)} y={14} width={Math.max(1, X(strip.zone.x1) - X(strip.zone.x0))} height={10} rx="2"
           fill="color-mix(in srgb, var(--c-3fb950) 18%, transparent)" stroke="color-mix(in srgb, var(--c-3fb950) 55%, transparent)" />}
         <line x1="4" x2={w - 4} y1="19" y2="19" stroke={C.line} strokeWidth="2" />
@@ -218,10 +226,10 @@ function MiniStrip({ row }) {
           );
         })}
         <circle cx={X(strip.spot.x)} cy="19" r="5.5" fill={strip.spot.inProfit ? C.text : C.red} stroke={C.bg} strokeWidth="2" />
-        <text x={Math.min(w - 20, Math.max(20, X(strip.spot.x)))} y="8" fontSize="10.5" fontWeight="700" textAnchor="middle" fill={C.text}
-          fontFamily="JetBrains Mono,monospace">{strip.spot.value}</text>
+        <text data-testid="board-spot" x={Math.min(w - 26, Math.max(26, X(strip.spot.x)))} y="8" fontSize="10.5" fontWeight="700" textAnchor="middle" fill={C.text}
+          fontFamily="JetBrains Mono,monospace">{pxLabel(strip.spot.value)}</text>
       </svg>
-      {cush && <div data-testid="board-cushion" className="mono" style={{ fontSize: 11.5, color: cush.ok ? C.grey : C.red, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cush.text}</div>}
+      {cush && <div data-testid="board-cushion" className="mono" style={{ fontSize: 11.5, color: cush.ok ? C.grey : C.red, lineHeight: 1.3 }}>{cush.text}</div>}
     </div>
   );
 }
@@ -510,7 +518,9 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
   const pnl = live.reduce((a, r) => a + r.posPnl, 0);
   const risk = rows.reduce((a, r) => a + r.risk, 0);
   const banked = rows.reduce((a, r) => a + r.banked, 0);
-  const act = rows.filter(r => needsAction(r.action) || r.action === 'watch').length;
+  const actRows = sorted.filter(r => needsAction(r.action) || r.action === 'watch');
+  const act = actRows.length;
+  const first = actRows[0];
   const Stat = ({ k, v, col, testid, sub }) => (
     <div data-testid={testid} style={{ display: 'flex', flexDirection: 'column' }}>
       <span style={{ fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey }}>{k}</span>
@@ -527,7 +537,7 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
         {banked !== 0 && <Stat k="Banked" v={money(banked)} col={banked >= 0 ? C.green : C.red} />}
         {act > 0 && (
           <span data-testid="board-attention" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: C.amber, fontWeight: 700, fontSize: 13, alignSelf: 'center' }}>
-            <AlertTriangle size={15} /> {act} need{act === 1 ? 's' : ''} a look
+            <AlertTriangle size={15} /> {act} need{act === 1 ? 's' : ''} a look{first && <span data-testid="board-first" style={{ fontWeight: 500 }}> · {first.underlying} {String(first.label || '').toLowerCase()}{act > 1 ? ' first' : ''}</span>}
           </span>
         )}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: C.grey, alignSelf: 'center' }}>
@@ -537,6 +547,12 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
             <RefreshCw size={14} className={checking ? 'animate-spin' : ''} /></button>}
         </span>
       </div>
+      {!narrow && rows.length > 0 && (
+        <div data-testid="board-heads" aria-hidden="true" style={{ display: 'grid', gap: 16, padding: '0 14px 6px 18px', fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey,
+          gridTemplateColumns: '120px minmax(230px, 1.5fr) minmax(170px, 1fr) minmax(170px, 1fr) minmax(140px, 0.8fr) 150px' }}>
+          <span>Status</span><span>Position</span><span>P&L, stop to target</span><span>Price against strikes</span><span>Time</span><span />
+        </div>
+      )}
       {groupByAccount(sorted, accounts).map(g => (
         <div key={g.id || 'one'} data-testid={g.id != null ? 'board-group' : undefined} style={{ display: 'grid', gap: 8, marginTop: g.id != null ? 14 : 0 }}>
           {g.id != null && <GroupHead g={g} accounts={accounts} narrow={narrow} />}

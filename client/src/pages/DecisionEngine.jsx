@@ -21,6 +21,7 @@ import { ScanPill, ScanBubbles } from '../components/ScanProgress';
 import { tradingSession, sessionDateOf, sessionLabelOf, lastSessionDate } from '../engine/session';
 import { startCloseVolSnapshot } from '../utils/volSnapshot';
 import OrderTicket from '../components/OrderTicket';
+import OpenPositions from '../components/OpenPositions';
 import { commissionRate, unitsFromTicket, roundTripCommission } from '../utils/commission';
 import { useBook45 } from '../live/useBook45';
 import { useAccountSummary } from '../components/CapitalPanel';
@@ -139,6 +140,8 @@ function loadTabs() {
 function loadScanLists() {
   try { return JSON.parse(localStorage.getItem(SCAN_LISTS_KEY)) || {}; } catch (e) { return {}; }
 }
+
+export const BOARD_HIDDEN_KEY = 'sb.engine.boardHidden';
 
 export default function DecisionEngine({ authenticated, account, accounts, onAccountChange }) {
   // The open 45DTE book against the greek limits, for the tickets' warnings. Rounded
@@ -539,6 +542,11 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
   const [positions, setPositions] = useState([]);
   const [closesAll, setClosesAll] = useState([]);
   const [logTab, setLogTab] = useState('open');
+  // The open board can be put away; the choice is kept in this browser. (Dec 2026.)
+  const [boardHidden, setBoardHidden] = useState(() => { try { return localStorage.getItem(BOARD_HIDDEN_KEY) === '1'; } catch (e) { return false; } });
+  function toggleBoard() {
+    setBoardHidden(h => { try { localStorage.setItem(BOARD_HIDDEN_KEY, h ? '0' : '1'); } catch (e) { /* private mode */ } return !h; });
+  }
   const [menu, setMenu] = useState(null);           // 'more' | 'scan' | null
   const [comparison, setComparison] = useState(null);
   const [compLoading, setCompLoading] = useState(false);
@@ -733,6 +741,8 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
   const cancelledTickets = buckets.cancelled;
   const posByRef = new Map(positions.map(p => [String(p.ticketRef), p]));
   const open45 = openTickets.filter(d => /45/.test(String(d.Engine || '')));
+  // The board reloads when a ticket is logged, filled, closed or cancelled here.
+  const boardKey = `${openTickets.length}:${workingTickets.length}:${closedTickets.length}:${cancelledTickets.length}`;
   const sessionDay = lastSessionDate();
   const today = dayPnl(closesAll, sessionDay, account);
   const logList = { open: openTickets, working: workingTickets, closed: closedTickets, cancelled: cancelledTickets }[logTab] || openTickets;
@@ -854,26 +864,26 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
         </div>
       </div>
 
-      {/* Status strip — only what is live. */}
-      <div className="flex gap-2 mb-4 flex-wrap items-stretch" data-testid="status-strip">
-        <div className="card flex items-center gap-3 flex-wrap" style={{ flex: '1 1 420px', padding: '8px 12px' }}>
-          <span className="text-[11px] uppercase tracking-wider font-bold text-text-faint">Open</span>
-          {openTickets.length === 0 ? <span className="text-text-faint text-sm">no positions</span>
-            : openTickets.slice(0, 4).map(d => {
-              const p = posByRef.get(String(d._rowIndex));
-              const u = modeUi(/45/.test(String(d.Engine || '')) ? '45dte' : '0dte');
-              return (
-                <button key={d._rowIndex} data-testid="strip-open" onClick={() => { setPanel('log'); setLogTab('open'); setExpandedIdx(decisions.indexOf(d)); }}
-                  className="flex items-center gap-2 text-[13px] px-2 py-1 rounded-md hover:bg-bg-hover" style={{ border: '1px solid var(--c-30363d)' }}
-                  title={`Ticket #${d._rowIndex}${p ? ` · ${p.qtyOpen ?? p.qty} open` : ''}`}>
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: u.solid }} />
-                  <b>{d.Underlying}</b> <span className="text-text-muted">{stratOf(d)} {d['Wing Strikes'] || ''}</span>
-                  <span className="mono" style={{ fontSize: 10.5, fontWeight: 700, padding: '1px 5px', borderRadius: 4, color: u.fg, background: u.bg }}>{u.short}</span>
-                  {p && <span className="mono text-text-faint" style={{ fontSize: 11.5 }}>×{p.qtyOpen ?? p.qty}</span>}
-                </button>
-              );
-            })}
-          {openTickets.length > 4 && <span className="text-text-faint text-xs">+{openTickets.length - 4} more</span>}
+      {/* Open board (Dec 2026): the same board as Dashboard › Open, in place of the
+          text chips. One bar stays when it is hidden, so it never clutters a scan. */}
+      <div className="mb-4" data-testid="status-strip">
+        <div className="flex items-center gap-3 flex-wrap" style={{ padding: '2px 4px 8px' }}>
+          <button onClick={toggleBoard} data-testid="engine-board-toggle" aria-expanded={!boardHidden}
+            title={boardHidden ? 'Show the open positions board' : 'Hide the open positions board'}
+            className="flex items-center gap-2 px-3 py-1.5 text-sm border border-bg-border rounded-lg text-text-muted hover:bg-bg-hover">
+            {boardHidden ? <ChevronDown size={14} /> : <ChevronUp size={14} />} {boardHidden ? 'Show positions' : 'Hide positions'}
+          </button>
+          <span className="text-[13px] text-text-muted" data-testid="engine-board-counts">
+            <b className="mono" style={{ color: 'var(--c-e6edf3)' }}>{openTickets.length}</b> open
+            {' · '}
+            {workingTickets.length === 0 ? '0 working'
+              : <button onClick={() => { setPanel('log'); setLogTab('working'); }} className="hover:underline"><b className="mono" style={{ color: 'var(--c-e6edf3)' }}>{workingTickets.length}</b> working</button>}
+          </span>
+          <span className="text-[13px] text-text-muted" data-testid="strip-today"
+            title={`Realised P&L of ${today.count} close${today.count === 1 ? '' : 's'} dated ${sessionDay}, after commission`}>
+            {sessionDay === tradingSession().dateISO ? 'Today' : 'Last session'}{' '}
+            <b className="mono" style={{ color: today.count ? pnlColor(today.pnl) : 'var(--c-8b949e)' }}>{today.count ? fmt$(today.pnl) : '$0'}</b>
+          </span>
           <div className="flex-1" />
           <button onClick={() => setPanel(panel === 'checkup' ? null : 'checkup')} data-testid="checkup-toggle"
             title="Hold, take profit, roll or close — a check-up of every open 45DTE position"
@@ -884,18 +894,11 @@ export default function DecisionEngine({ authenticated, account, accounts, onAcc
               background: MODE_UI['45dte'].bg, border: `1px solid ${MODE_UI['45dte'].border}` }}>{open45.length}</span>
           </button>
         </div>
-        <div className="card flex items-center gap-2" style={{ padding: '8px 12px' }} data-testid="strip-working">
-          <span className="text-[11px] uppercase tracking-wider font-bold text-text-faint">Working</span>
-          {workingTickets.length === 0 ? <span className="text-text-faint text-sm">none</span>
-            : <button onClick={() => { setPanel('log'); setLogTab('working'); }} className="text-[13px] hover:underline">
-                {workingTickets.slice(0, 2).map(d => `${d.Underlying} ${stratOf(d)}`).join(' · ')}{workingTickets.length > 2 ? ` +${workingTickets.length - 2}` : ''}
-              </button>}
-        </div>
-        <div className="card flex items-center gap-2" style={{ padding: '8px 12px' }} data-testid="strip-today"
-          title={`Realised P&L of ${today.count} close${today.count === 1 ? '' : 's'} dated ${sessionDay}, after commission`}>
-          <span className="text-[11px] uppercase tracking-wider font-bold text-text-faint">{sessionDay === tradingSession().dateISO ? 'Today' : 'Last session'}</span>
-          <b className="mono" style={{ fontSize: 16, color: today.count ? pnlColor(today.pnl) : 'var(--c-6e7681)' }}>{today.count ? fmt$(today.pnl) : '$0'}</b>
-        </div>
+        {!boardHidden && (
+          <div data-testid="engine-board">
+            <OpenPositions key={boardKey} authenticated={authenticated} account={account} compact />
+          </div>
+        )}
       </div>
 
       {orderTicket && (
