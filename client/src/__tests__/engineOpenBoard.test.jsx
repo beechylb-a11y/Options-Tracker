@@ -38,3 +38,36 @@ describe('Decision Engine', () => {
     expect(src).not.toMatch(/data-testid="strip-open"/);
   });
 });
+
+// The page header's chips and the board's tiles are one header. (Dec 2026.)
+import { act } from '@testing-library/react';
+import { setHeaderFigures, tilesShown, headerFigures, _resetHeaderStore } from '../utils/headerStore';
+import { TodayTile } from '../components/BoardHeaderTiles';
+
+describe('header figures shared with the board tiles', () => {
+  it('today and the loss cap come from the header store', () => {
+    _resetHeaderStore();
+    render(<TodayTile style={{}} capStyle={{}} bigStyle={{}} subStyle={{}} />);
+    act(() => setHeaderFigures({ todayPnl: -250, maxDailyLoss: 1000, lossUsedPct: 25 }));
+    expect(screen.getByTestId('board-tile-today').textContent).toMatch(/250/);
+    expect(screen.getByTestId('board-losscap').textContent).toMatch(/loss cap 25% of .*1,000/);
+    expect(headerFigures().todayPnl).toBe(-250);
+  });
+  it('the header hides its chips only while a board is on screen', () => {
+    const hs = fs.readFileSync(path.resolve(__dirname, '../components/HeaderStrip.jsx'), 'utf8');
+    expect(hs).toMatch(/tabsHere \|\| tilesOn \? \{ display: 'none' \}/);
+    _resetHeaderStore();
+    const off = tilesShown();
+    expect(typeof off).toBe('function');
+    off();
+  });
+});
+
+describe('needs you, before a check-up', () => {
+  it('does not say Nothing for positions with no verdict', () => {
+    const r = { key: 9, r: {}, action: 'open', tone: 'grey', label: 'Open', underlying: 'AMD', strikes: [480], strategy: 'Calendar spread', qtyOpen: 1, qty: 1,
+      is45: true, is0: false, banked: 0, posPnl: null, ticketPnl: null, risk: 500, shorts: [], events: [], account: '' };
+    render(<PositionBoard rows={[r]} on={() => {}} />);
+    expect(screen.getByTestId('board-unjudged').textContent).toMatch(/Not checked/);
+  });
+});
