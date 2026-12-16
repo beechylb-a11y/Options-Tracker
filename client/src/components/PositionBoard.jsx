@@ -432,7 +432,7 @@ function BoardRow({ row, on, narrow, accounts, vol }) {
     <div data-testid="board-row" data-action={row.action} style={{ minWidth: 0, borderRadius: 10, background: C.bg, borderTop: `1px solid ${C.line}`, borderRight: `1px solid ${C.line}`, borderBottom: `1px solid ${C.line}`, borderLeft: `4px solid ${accent}` }}>
       <div onClick={() => row.check && setOpen(o => !o)} style={{ cursor: row.check ? 'pointer' : 'default', padding: narrow ? 12 : '12px 14px',
         display: 'grid', alignItems: 'center', gap: narrow ? 10 : 16,
-        gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : '120px minmax(230px, 1.5fr) minmax(170px, 1fr) minmax(170px, 1fr) minmax(140px, 0.8fr) auto' }}>
+        gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : '120px minmax(230px, 1.5fr) minmax(170px, 1fr) minmax(170px, 1fr) minmax(140px, 0.8fr) 176px' }}>
         {narrow ? (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><Badge row={row} /><span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>{button}<Menu row={row} on={on} /></span></div>
@@ -521,35 +521,67 @@ export default function PositionBoard({ rows, on, cap = null, checkedAt = null, 
   const actRows = sorted.filter(r => needsAction(r.action) || r.action === 'watch');
   const act = actRows.length;
   const first = actRows[0];
-  const Stat = ({ k, v, col, testid, sub }) => (
-    <div data-testid={testid} style={{ display: 'flex', flexDirection: 'column' }}>
-      <span style={{ fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey }}>{k}</span>
-      <span className="mono" style={{ fontSize: 18, fontWeight: 800, color: col || C.text }}>{v}{sub && <span style={{ fontSize: 11.5, color: C.grey, fontWeight: 500 }}> {sub}</span>}</span>
-    </div>
-  );
+  // Header as tiles (Dec 2026): each figure in its own well, the risk as a bar
+  // against the cap, and the position to look at first by name.
+  const tile = { flex: '1 1 180px', minWidth: 0, padding: '10px 14px', borderRadius: 14, background: C.bg, border: `1px solid ${C.line}` };
+  const cap$ = { fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey, fontWeight: 700 };
+  const big = { fontSize: 22, fontWeight: 800, lineHeight: 1.2, marginTop: 2 };
+  const subS = { fontSize: 12, color: C.grey, marginTop: 2 };
+  const up = live.filter(r => r.posPnl >= 0).length;
+  const riskPct = cap ? Math.round(risk / cap * 100) : null;
+  const riskCol = riskPct == null ? C.blue : riskPct > 100 ? C.red : riskPct > 80 ? C.amber : C.blue;
+  const firstCol = first ? (TONES[first.tone] || C.amber) : C.grey;
   return (
     <div className="card" ref={ref} data-testid="position-board">
-      <div style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: narrow ? 14 : 28, marginBottom: 12 }}>
-        <span style={{ fontSize: 15, fontWeight: 700, color: C.text, alignSelf: 'center' }}>Open positions <span style={{ color: C.grey, fontWeight: 400 }}>· {rows.length}</span></span>
-        <Stat k="Open P&L" testid="board-total-pnl" v={live.length ? money(pnl) : '—'} col={!live.length ? C.grey : pnl >= 0 ? C.green : C.red}
-          sub={live.length && live.length < rows.length ? `${live.length} of ${rows.length} priced` : ''} />
-        <Stat k="Risk" testid="board-total-risk" v={`$${Math.round(risk).toLocaleString()}`} sub={cap ? `of $${Number(cap).toLocaleString()} · ${Math.round(risk / cap * 100)}%` : ''} />
-        {banked !== 0 && <Stat k="Banked" v={money(banked)} col={banked >= 0 ? C.green : C.red} />}
-        {act > 0 && (
-          <span data-testid="board-attention" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: C.amber, fontWeight: 700, fontSize: 13, alignSelf: 'center' }}>
-            <AlertTriangle size={15} /> {act} need{act === 1 ? 's' : ''} a look{first && <span data-testid="board-first" style={{ fontWeight: 500 }}> · {first.underlying} {String(first.label || '').toLowerCase()}{act > 1 ? ' first' : ''}</span>}
-          </span>
-        )}
-        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: C.grey, alignSelf: 'center' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+        <span style={{ fontSize: 15, fontWeight: 700, color: C.text }}>Open positions <span style={{ color: C.grey, fontWeight: 400 }}>· {rows.length}</span></span>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, color: C.grey }}>
           {checkErr ? <span style={{ color: C.amber }}>{checkErr}</span> : checkedAt ? <>checked {checkedAt.toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit', hour12: false })}</> : null}
           {onRecheck && <button onClick={onRecheck} disabled={checking} data-testid="board-recheck" title="Re-run the check-up"
             style={{ display: 'inline-flex', padding: 5, borderRadius: 6, border: `1px solid ${C.line}`, color: C.blue }}>
             <RefreshCw size={14} className={checking ? 'animate-spin' : ''} /></button>}
         </span>
       </div>
+      <div data-testid="board-tiles" style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        <div style={tile} data-testid="board-total-pnl">
+          <div style={cap$}>Open P&L</div>
+          <div className="mono" style={{ ...big, color: !live.length ? C.grey : pnl >= 0 ? C.green : C.red }}>{live.length ? money(pnl) : '—'}</div>
+          <div style={subS}>{!live.length ? 'no live prices' : live.length < rows.length ? `${live.length} of ${rows.length} priced` : `${up} up, ${live.length - up} down`}</div>
+        </div>
+        <div style={tile} data-testid="board-total-risk">
+          <div style={cap$}>Risk on</div>
+          <div className="mono" style={{ ...big, color: C.text }}>${Math.round(risk).toLocaleString()}{cap ? <span style={{ fontSize: 12.5, color: C.grey, fontWeight: 500 }}> of ${Number(cap).toLocaleString()} · {riskPct}%</span> : null}</div>
+          {cap ? (
+            <div aria-hidden="true" style={{ height: 6, borderRadius: 3, background: C.line, marginTop: 7 }}>
+              <div style={{ width: `${Math.min(100, Math.max(0, riskPct))}%`, height: 6, borderRadius: 3, background: riskCol }} />
+            </div>
+          ) : <div style={subS}>no cap set</div>}
+        </div>
+        <div style={tile} data-testid="board-attention">
+          <div style={cap$}>Needs you</div>
+          {first ? (
+            <>
+              <div data-testid="board-first" style={{ ...big, fontSize: 18, color: firstCol, display: 'flex', alignItems: 'center', gap: 6 }}><AlertTriangle size={16} /> {first.underlying} · {String(first.label || '').toLowerCase()}</div>
+              <div style={subS}>{act} need{act === 1 ? 's' : ''} a look{actRows[1] ? ` · then ${actRows[1].underlying}` : ''}</div>
+            </>
+          ) : (
+            <>
+              <div style={{ ...big, fontSize: 18, color: C.green }}>Nothing</div>
+              <div style={subS}>every position inside its plan</div>
+            </>
+          )}
+        </div>
+        {banked !== 0 && (
+          <div style={tile}>
+            <div style={cap$}>Banked in rolls</div>
+            <div className="mono" style={{ ...big, color: banked >= 0 ? C.green : C.red }}>{money(banked)}</div>
+            <div style={subS}>from earlier tickets in the chain</div>
+          </div>
+        )}
+      </div>
       {!narrow && rows.length > 0 && (
         <div data-testid="board-heads" aria-hidden="true" style={{ display: 'grid', gap: 16, padding: '0 14px 6px 18px', fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase', color: C.grey,
-          gridTemplateColumns: '120px minmax(230px, 1.5fr) minmax(170px, 1fr) minmax(170px, 1fr) minmax(140px, 0.8fr) 150px' }}>
+          gridTemplateColumns: '120px minmax(230px, 1.5fr) minmax(170px, 1fr) minmax(170px, 1fr) minmax(140px, 0.8fr) 176px' }}>
           <span>Status</span><span>Position</span><span>P&L, stop to target</span><span>Price against strikes</span><span>Time</span><span />
         </div>
       )}

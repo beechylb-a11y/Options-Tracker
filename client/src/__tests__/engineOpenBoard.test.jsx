@@ -24,7 +24,7 @@ describe('board header', () => {
     qtyOpen: 1, qty: 1, is45: true, is0: false, banked: 0, posPnl: o.pnl, ticketPnl: o.pnl, risk: 500, shorts: [], events: [], account: '' });
   it('names the position to look at first and shows column heads', () => {
     render(<PositionBoard rows={[row({ key: 1, action: 'hold', label: 'Hold', u: 'AMD', pnl: -10 }), row({ key: 2, action: 'close', label: 'Close', u: 'META', pnl: -860 })]} on={() => {}} />);
-    expect(screen.getByTestId('board-first').textContent).toMatch(/META close/);
+    expect(screen.getByTestId('board-first').textContent).toMatch(/META · close/);
     expect(screen.getByTestId('board-heads').textContent).toMatch(/Price against strikes/);
   });
 });
