@@ -6,7 +6,8 @@ import { VerdictTitle, EdgeRow, MoreMenu, METRIC, fmtYmd } from './EngineVisual'
 import ExitPlanCard from './ExitPlanCard';
 import { normalisePosition, planText, savePlan } from '../utils/ticketMath';
 import ReactDOM from 'react-dom';
-import { edgePassVerdict } from '../engine/edgeGate';
+import { edgePassVerdict, edgeFloorOf } from '../engine/edgeGate';
+import EdgeBuild from './EdgeBuild';
 import { pmlBlank } from '../engine/pmlBlank';
 import { calc0DTE } from '../engine/calc0dte';
 import { exit0 } from '../engine/rules0';
@@ -3912,6 +3913,10 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
             read={`${missingInputs ? 'Setup' : 'Edge'} ${compositeScore} · ${read.split(' · ')[0].toLowerCase()}`}
             readSub={skewClause || (is0 ? r.trendPattern : null)}
             items={numbers} />
+          {/* How the edge is made (Dec 2026): the two gates behind the verdict, then the number. */}
+          <EdgeBuild setupScore={r.setupScore} floor={edgeFloorOf(is0 ? '0DTE' : '45DTE')} criteria={r.criteria}
+            ev={r.ev} evBasis={r.evBasis} breakeven={breakeven} net={ticketNet}
+            parts={edgeParts(r)} edge={compositeScore} missing={!!missingInputs} />
           {choiceList.length > 0 && (
             <VisionChoices choices={choiceList} total={(r.ratings || []).length}
               onHover={setGhostHover} onAll={() => setDrawerTab('structures')}
