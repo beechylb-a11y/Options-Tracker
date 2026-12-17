@@ -8,6 +8,7 @@ import { normalisePosition, planText, savePlan } from '../utils/ticketMath';
 import ReactDOM from 'react-dom';
 import { edgePassVerdict, edgeFloorOf } from '../engine/edgeGate';
 import EdgeBuild from './EdgeBuild';
+import EdgeDial from './EdgeDial';
 import { pmlBlank } from '../engine/pmlBlank';
 import { calc0DTE } from '../engine/calc0dte';
 import { exit0 } from '../engine/rules0';
@@ -31,7 +32,7 @@ import { solveBreakevenNet, winRiskAtNet } from '../engine/breakeven';
 import PayoffChart, { INTRADAY_DAYS_PER_HOUR } from './PayoffChart';
 import GlassSurface from './GlassSurface';
 import MarketCard from './MarketCard';
-import { VCard, VisionChoices, DecisionBar, NumbersCard, LegTable, TwsCard, DataInChip, SourceTag, NetFlash } from './VisionTicket';
+import { VCard, VisionChoices, DecisionBar, NumbersCard, NumbersHeader, LegTable, TwsCard, DataInChip, SourceTag, NetFlash } from './VisionTicket';
 import { useLiveConnection, useLiveQuote, useLiveQuotes, useLegKeys } from '../live/useLive';
 import { inboundStatus, sourceTag } from '../utils/inbound';
 import { marketClock } from '../engine/marketClock';
@@ -3878,7 +3879,8 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
         <DecisionBar word={verdict.word} tone={tone}
           title={first ? first.title : blk ? blk[0] : (verdict.sub || read)}
           detail={first ? first.detail : blk ? blk[1] : (r.behaviour ? `Profits if: ${r.behaviour}` : null)}
-          more={Math.max(0, open.length - 1)} onMore={openWhy}>
+          more={Math.max(0, open.length - 1)} onMore={openWhy}
+          dial={<EdgeDial parts={edgeParts(r)} setupScore={r.setupScore} edge={compositeScore} floor={edgeFloorOf(is0 ? '0DTE' : '45DTE')} />}>
           {first && first.net && (
             <NeedNum label={cashType === 'debit' ? 'Net debit' : 'Net credit'} value={ticketNet} onChange={v => is0 ? set0('netCreditDebit', v) : set45('netCreditDebit', v)} />
           )}
@@ -3907,23 +3909,13 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
 
         <div className="vis-eng-row2">
           <div className="vis-eng-col">
-          <NumbersCard
-            ring={<EdgeRing score={compositeScore} color={vTone.color} label={missingInputs ? 'SETUP' : 'EDGE'}
-              title="Composite edge score: setup quality blended with Kelly, vol, Sharpe, POP margin and EV per unit of risk." />}
-            read={`${missingInputs ? 'Setup' : 'Edge'} ${compositeScore} · ${read.split(' · ')[0].toLowerCase()}`}
-            readSub={skewClause || (is0 ? r.trendPattern : null)}
-            items={numbers} />
           {/* How the edge is made (Dec 2026): the two gates behind the verdict, then the number. */}
           <EdgeBuild setupScore={r.setupScore} floor={edgeFloorOf(is0 ? '0DTE' : '45DTE')} criteria={r.criteria}
             ev={r.ev} evBasis={r.evBasis} breakeven={breakeven} net={ticketNet}
             parts={edgeParts(r)} edge={compositeScore} missing={!!missingInputs} />
-          {choiceList.length > 0 && (
-            <VisionChoices choices={choiceList} total={(r.ratings || []).length}
-              onHover={setGhostHover} onAll={() => setDrawerTab('structures')}
-              onSwitch={name => { setGhostPin(null); setGhostHover(null); switchStructure(name); }} />
-          )}
           </div>
           <VCard testid="vis-payoff">
+            <NumbersHeader items={numbers} />
             {is0 && flyTastyOk && (
               <button type="button" data-testid="tasty-fly-toggle" onClick={() => setTastyFly(v => !v)} aria-pressed={tastyFly}
                 title="Long-fly targets: take 25–50% of MAX PROFIT. The app's 0DTE default is a % return on the debit, which on a cheap fly is far less."
@@ -3952,6 +3944,13 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
             )}
           </VCard>
         </div>
+
+        {choiceList.length > 0 && (
+          <VisionChoices choices={choiceList} total={(r.ratings || []).length}
+            onHover={setGhostHover} onAll={() => setDrawerTab('structures')}
+            onSwitch={name => { setGhostPin(null); setGhostHover(null); switchStructure(name); }} />
+        )}
+        {renderVisionWhy()}
 
         <div className="vis-eng-row3">
           {stageInfo.legs && stageInfo.legs.length > 0 && <LegTable underlying={secBag.underlying} legs={stageInfo.legs} />}
@@ -4297,7 +4296,6 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
 
       {/* ── 4 · EVIDENCE DRAWER ── closed by default. Every panel stays mounted
           (display:none) so half-typed inputs and open details survive a tab switch. */}
-      {vGrid && renderVisionWhy()}
       <section data-testid="evidence" style={{borderRadius:12,background:'var(--c-161b22)',border:'1px solid var(--c-21262d)'}}>
         <div style={{display:'flex',alignItems:'center',gap:4,flexWrap:'wrap',padding:'8px 10px'}}>
           <span style={{...EX_LBL,padding:'0 8px 0 6px'}}>Evidence</span>

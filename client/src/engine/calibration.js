@@ -9,7 +9,8 @@
 // average on one scale, with $/contract alongside. Every figure carries its sample
 // size and a 95% interval; nothing here is read as a finding below MIN_N.
 
-import { maxLossPerCt } from './shadow.js';
+import { maxLossPerCt, riskPerCt } from './shadow.js';
+import { setupScoreOf, compositeEdgeOf, evPerRiskOf } from './scoreScale.js';
 import { realOutcome } from './realMarks.js';
 
 export const MIN_N = 10;          // below this a group is "too few to tell"
@@ -74,8 +75,12 @@ export const DIMENSIONS = {
   category: { label: 'Verdict', keys: r => [({ taken: 'Taken', trade: 'Said trade, not taken', pass: 'Said pass', blocked: 'Blocked', unsized: 'Not sized' })[r.category] || r.category] },
   blocker: { label: 'Blocker', keys: r => r.category === 'blocked' || (r.blockers && r.category === 'taken')
     ? String(r.blockers || '').split(';').map(s => s.trim()).filter(Boolean).map(blockerKey) : [] },
-  edge: { label: 'Edge score', order: ['< 40', '40–55', '55–70', '70–85', '85+'],
-    keys: r => [band(Number(r.edge_score), [40, 55, 70, 85], ['< 40', '40–55', '55–70', '70–85', '85+'])].filter(Boolean) },
+  // Two scales, kept apart (Dec 2026): edge_score is the setup score on scans and unpriced
+  // tickets and the composite on priced ones (engine/scoreScale.js). 75 is the pass floor.
+  setup: { label: 'Setup score', order: ['< 50', '50–65', '65–75', '75–85', '85+'],
+    keys: r => [band(setupScoreOf(r), [50, 65, 75, 85], ['< 50', '50–65', '65–75', '75–85', '85+'])].filter(Boolean) },
+  edge: { label: 'Edge score (priced)', order: ['< 40', '40–55', '55–70', '70–85', '85+'],
+    keys: r => [band(compositeEdgeOf(r), [40, 55, 70, 85], ['< 40', '40–55', '55–70', '70–85', '85+'])].filter(Boolean) },
   moveCost: { label: 'Gamma move cost', order: ['< 0.8', '0.8–1.25', '1.25–2', '2+'],
     keys: r => [band(Number(r.move_cost), [0.8, 1.25, 2], ['< 0.8', '0.8–1.25', '1.25–2', '2+'])].filter(Boolean) },
   // Gamma check (Dec 2026): realised ÷ implied move over the hours left, from
@@ -84,6 +89,9 @@ export const DIMENSIONS = {
   rvIv: { label: 'Realised ÷ implied move', order: ['< 0.8×', '0.8–1×', '1–1.25×', '1.25×+'],
     keys: r => { const g = r.inputs && r.inputs.gammaCheck; const v = g ? Math.sqrt(Number(g.rvIv)) : NaN;
       return [band(v, [0.8, 1, 1.25], ['< 0.8×', '0.8–1×', '1–1.25×', '1.25×+'])].filter(Boolean); } },
+  // How far the price gate was from zero (Dec 2026): EV per dollar of max loss.
+  evRisk: { label: 'EV ÷ max loss', order: ['under −5%', '−5 to 0%', '0 to 4%', '4 to 8%', '8%+'],
+    keys: r => [band(evPerRiskOf(r, riskPerCt) * 100, [-5, 0, 4, 8], ['under −5%', '−5 to 0%', '0 to 4%', '4 to 8%', '8%+'])].filter(Boolean) },
   ev: { label: 'EV sign', keys: r => (r.ev == null || r.ev === '') ? [] : [Number(r.ev) > 0 ? 'EV > 0' : 'EV ≤ 0'] },
   strategy: { label: 'Strategy', keys: r => r.strategy ? [String(r.strategy)] : [] },
   underlying: { label: 'Underlying', keys: r => r.underlying ? [String(r.underlying)] : [] },

@@ -1,4 +1,5 @@
 import React from 'react';
+import { PART_COLOURS, SETUP_COLOUR } from './EdgeDial';
 import { EDGE_SETUP_WEIGHT, EDGE_SIZING, SIZING_VARIANTS, sizingOf } from '../engine/edgeScore';
 
 // ── How the edge is made (Dec 2026) ──
@@ -155,9 +156,9 @@ export default function EdgeBuild({ setupScore, floor, criteria, ev, evBasis, br
         ) : <>
           <Head tag="THEN · RANKING ONLY" title="Edge number" value={num.edge} unit="edge" />
           <div className="num" style={{ fontSize: 12.5, color: INK3 }}>
-            <b style={{ color: GOOD }}>{num.setup}</b> setup × {num.wSetup}% + <b style={{ color: BLUE }}>{num.sizing}</b> sizing × {num.wSizing}%
+            <b style={{ color: SETUP_COLOUR }}>{num.setup}</b> setup × {num.wSetup}% + <b style={{ color: BLUE }}>{num.sizing}</b> sizing × {num.wSizing}%
           </div>
-          {num.parts.map(p => <Row key={p.key} label={p.label} share={p.score / 100} color={BLUE}
+          {num.parts.map(p => <Row key={p.key} label={p.label} share={p.score / 100} color={PART_COLOURS[p.key] || BLUE}
             right={<><b>{p.score}</b><span style={{ color: INK3 }}> · {p.rating}</span></>} />)}
           <div style={{ fontSize: 12, color: INK3, lineHeight: 1.4 }}>Does not change the verdict. It ranks this structure against the others.</div>
         </>}

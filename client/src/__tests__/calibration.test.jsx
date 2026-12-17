@@ -70,7 +70,10 @@ describe('screen', () => {
     expect(table.textContent).toMatch(/Gamma risk too high/);
     expect(table.textContent).toMatch(/doing its job/);
     expect(screen.getByTestId('calibration-headline').textContent).toMatch(/Blocked trades averaged −0\.30R over 11/);
-    fireEvent.click(screen.getByText('Edge score', { selector: 'button' }));
-    expect(screen.getByTestId('calibration-table').textContent).toMatch(/40–55.*70–85/);
+    // Unpriced rows carry the setup score: they band under Setup score, not Edge score (priced).
+    fireEvent.click(screen.getByText('Setup score', { selector: 'button' }));
+    expect(screen.getByTestId('calibration-table').textContent).toMatch(/< 50.*75–85/);
+    fireEvent.click(screen.getByText('Edge score (priced)', { selector: 'button' }));
+    expect(screen.getByTestId('calibration-table').textContent).not.toMatch(/70–85/);
   });
 });

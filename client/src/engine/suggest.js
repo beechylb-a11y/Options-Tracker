@@ -18,15 +18,10 @@ import { EDGE_SETUP_WEIGHT, EDGE_SIZING, blendEdge } from './edgeScore.js';
 import { EDGE_PASS_BELOW, edgeTooLow } from './edgeGate.js';
 import { sessionMeanTest, wildClusterTest, sessionsNeeded, iccOf, walkForward, bootShare } from './gateStats.js';
 import { candidates45 } from './suggest45.js';
+import { setupScoreOf } from './scoreScale.js';
 
-/** A verdict's setup score (before pricing), or NaN when only a priced composite is on the row. */
-export function setupScoreOf(row) {
-  const inp = (row && row.inputs) || {};
-  if (inp.setupScore != null && inp.setupScore !== '') return Number(inp.setupScore);
-  if (inp.scan) return Number(row.edge_score);                       // scans record the setup score
-  if (row && (row.win == null || row.risk == null) && row.edge_score != null) return Number(row.edge_score); // unpriced ticket
-  return NaN;
-}
+// setupScoreOf moved to scoreScale.js (Dec 2026) with its composite twin; re-exported here.
+export { setupScoreOf };
 
 export const SUGGEST_N = 30;
 const MIN_SIDE = 10;               // allowed trades needed in each half to judge a threshold

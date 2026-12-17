@@ -37,7 +37,16 @@ describe('Vision engine board', () => {
     expect(screen.getByTestId('data-in-chip').dataset.state).toBe('offline');
     const row2 = board.querySelector('.vis-eng-row2');
     expect(row2.querySelector('[data-testid="vis-numbers"]')).not.toBe(null);
-    expect(row2.querySelector('[data-testid="vis-choices"]')).not.toBe(null);
+    // Dec 2026: the edge wheel sits on the decision bar, "How the edge is made" takes the left
+    // column, the six numbers head the payoff card, and Your choices then Why follow below.
+    expect(screen.getByTestId('vis-decision').querySelector('[data-testid="edge-dial"]')).not.toBe(null);
+    expect(row2.querySelector('.vis-eng-col [data-testid="edge-build"]')).not.toBe(null);
+    expect(row2.querySelector('[data-testid="vis-payoff"] [data-testid="vis-numbers"]')).not.toBe(null);
+    expect(row2.querySelector('[data-testid="vis-choices"]')).toBe(null);
+    const order = [...board.children].map(k => k.getAttribute('data-testid') || k.className);
+    expect(order.indexOf('vis-choices')).toBeGreaterThan(order.indexOf('vis-eng-row2'));
+    expect(order.indexOf('vis-why')).toBeGreaterThan(order.indexOf('vis-choices'));
+    expect(order.indexOf('vis-eng-row3')).toBeGreaterThan(order.indexOf('vis-why'));
     const payoff = row2.querySelector('[data-testid="vis-payoff"]');
     expect(payoff.querySelector('[data-testid="payoff-hero"]')).not.toBe(null);
     expect(payoff.querySelector('[data-testid="vis-price-map"] [data-testid="price-map"]')).not.toBe(null);

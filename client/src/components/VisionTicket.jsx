@@ -196,12 +196,13 @@ const TONE = {
 export const toneOf = t => TONE[t] || TONE.good;
 
 /** A: the verdict, the first thing in the way (or why it's fine) and that thing's own buttons. */
-export function DecisionBar({ word, tone, title, detail, more, onMore, children }) {
+export function DecisionBar({ word, tone, title, detail, more, onMore, dial, children }) {
   const t = toneOf(tone);
   return (
     <section data-testid="vis-decision" className="card vis-eng-card vis-decision"
       style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', padding: '14px 18px', borderColor: t.edge,
         background: `linear-gradient(160deg, ${t.bg}, rgba(255,255,255,0.05))` }}>
+      {dial}
       <span data-testid="vis-decision-word" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 999, fontSize: 14.5, fontWeight: 600,
         background: t.bg, color: t.fg, whiteSpace: 'nowrap' }}><span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: t.fg }} />{word}</span>
       <div style={{ flex: '1 1 320px', minWidth: 0 }}>
@@ -262,6 +263,15 @@ export function BigNum({ label, value, sub, tag, color, testid, flashOn }) {
         {sub && <span style={{ fontSize: 12.5, color: INK3, lineHeight: 1.35, flex: '1 1 auto', minWidth: 0 }}>{sub}</span>}
         <SourceTag tag={tag} />
       </div>
+    </div>
+  );
+}
+
+/** The six numbers as a header strip over the payoff card (Dec 2026: the edge wheel moved to the decision bar). */
+export function NumbersHeader({ items }) {
+  return (
+    <div data-testid="vis-numbers" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(128px, 1fr))', gap: 10 }}>
+      {items.map(it => <BigNum key={it.testid || it.label} {...it} />)}
     </div>
   );
 }
