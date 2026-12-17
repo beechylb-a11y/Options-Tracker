@@ -839,7 +839,8 @@
 :root[data-vision="on"]:not(#_) .vis-tag-warn { padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #ffd479; background: rgba(255, 212, 121, 0.16); }
 :root[data-vision="on"]:not(#_) .vis-why { padding: 14px 20px; }
 :root[data-vision="on"]:not(#_) .vis-why-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; width: 100%; padding: 0; border: none; background: none; color: #fff; font: inherit; text-align: left; cursor: pointer; }
-:root[data-vision="on"]:not(#_) .vis-eng-row2 { grid-template-columns: minmax(300px, 350px) minmax(0, 1fr); }
+/* Left column widened for the edge build card (Dec 2026): 350 → 400. */
+:root[data-vision="on"]:not(#_) .vis-eng-row2 { grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); }
 :root[data-vision="on"]:not(#_) .vis-eng-row2 > .vis-eng-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 :root[data-vision="on"]:not(#_) .vis-eng-row3 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
 
