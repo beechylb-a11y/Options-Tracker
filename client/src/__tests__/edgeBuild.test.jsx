@@ -60,3 +60,25 @@ describe('edge build card', () => {
     expect(screen.getByTestId('edge-number').textContent).toMatch(/82 setup × 40% \+ 63 sizing × 60%/);
   });
 });
+
+import EdgeDial, { dialRings } from '../components/EdgeDial';
+describe('edge wheel', () => {
+  afterEach(cleanup);
+  it('rings: setup first at 40%, five sizing parts at 12% each, points add to the edge', () => {
+    const rings = dialRings(parts, 82);
+    expect(rings.map(x => x.key)).toEqual(['setup', 'ev', 'kelly', 'sharpe', 'vol', 'pop']);
+    expect(rings[0]).toMatchObject({ score: 82, points: 32.8 });
+    expect(Math.round(rings.reduce((a, x) => a + x.score * x.weight, 0))).toBe(71);
+  });
+  it('unpriced: the setup ring alone, centre reads the setup score', () => {
+    render(<EdgeDial parts={null} setupScore={77} edge={77} floor={75} />);
+    expect(screen.getByTestId('edge-dial-number').textContent).toBe('77');
+    expect(screen.getByTestId('edge-dial').querySelectorAll('[data-ring]')).toHaveLength(1);
+    expect(screen.getByTestId('edge-dial-legend').textContent).toMatch(/once the ticket is priced/);
+  });
+  it('priced: six rings and the edge in the centre', () => {
+    render(<EdgeDial parts={parts} setupScore={82} edge={71} floor={75} />);
+    expect(screen.getByTestId('edge-dial-number').textContent).toBe('71');
+    expect(screen.getByTestId('edge-dial').querySelectorAll('[data-ring]')).toHaveLength(6);
+  });
+});
