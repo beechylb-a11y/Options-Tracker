@@ -3880,7 +3880,7 @@ export default function EnginePanel({ mode, onLogTrade, accountConfig, accounts,
           title={first ? first.title : blk ? blk[0] : (verdict.sub || read)}
           detail={first ? first.detail : blk ? blk[1] : (r.behaviour ? `Profits if: ${r.behaviour}` : null)}
           more={Math.max(0, open.length - 1)} onMore={openWhy}
-          dial={<EdgeDial parts={edgeParts(r)} setupScore={r.setupScore} edge={compositeScore} floor={edgeFloorOf(is0 ? '0DTE' : '45DTE')} />}>
+          dial={<EdgeDial parts={edgeParts(r)} setupScore={r.setupScore} edge={compositeScore} floor={edgeFloorOf(is0 ? '0DTE' : '45DTE')} legend={false} size={132} />}>
           {first && first.net && (
             <NeedNum label={cashType === 'debit' ? 'Net debit' : 'Net credit'} value={ticketNet} onChange={v => is0 ? set0('netCreditDebit', v) : set45('netCreditDebit', v)} />
           )}

@@ -50,7 +50,10 @@ export function edgeBuildModel({ setupScore, floor, criteria, ev, evBasis, parts
   const num = !parts ? { waiting: true }
     : { edge: Math.round(Number(edge) || 0), setup: Math.round(parts.setup), sizing: Math.round(sizingOf(parts)),
         wSetup: Math.round(EDGE_SETUP_WEIGHT * 100), wSizing: Math.round((1 - EDGE_SETUP_WEIGHT) * 100),
-        parts: order.map(k => ({ key: k, label: PART_LABELS[k], score: Math.round(Number(parts[k]) || 0), rating: ratingOf(Number(parts[k]) || 0) })) };
+        setupPoints: Math.round(parts.setup * EDGE_SETUP_WEIGHT * 10) / 10,
+        wPart: Math.round(((1 - EDGE_SETUP_WEIGHT) / keys.length) * 100),
+        parts: order.map(k => ({ key: k, label: PART_LABELS[k], score: Math.round(Number(parts[k]) || 0), rating: ratingOf(Number(parts[k]) || 0),
+          points: Math.round((Number(parts[k]) || 0) * ((1 - EDGE_SETUP_WEIGHT) / keys.length) * 10) / 10 })) };
   return { g1, g2, num };
 }
 
@@ -92,10 +95,10 @@ function GateBar({ stops, at, gateAt, gateLabel, left, right }) {
   );
 }
 
-function Row({ label, share, color, right }) {
+function Row({ label, sub, share, color, right }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.7fr) minmax(36px, 1fr) auto', gap: 8, alignItems: 'center', fontSize: 12.5 }}>
-      <div style={{ lineHeight: 1.3, overflowWrap: 'anywhere' }}>{label}</div>
+      <div style={{ lineHeight: 1.3, overflowWrap: 'anywhere' }}>{label}{sub ? <span style={{ color: INK3 }}> · {sub}</span> : null}</div>
       <div style={{ height: 7, borderRadius: 4, background: 'rgba(0,0,0,0.25)' }}>
         <div style={{ height: 7, width: `${Math.round(share * 100)}%`, borderRadius: 4, background: color }} /></div>
       <div className="num" style={{ textAlign: 'right', whiteSpace: 'nowrap', minWidth: 46 }}>{right}</div>
@@ -155,11 +158,13 @@ export default function EdgeBuild({ setupScore, floor, criteria, ev, evBasis, br
             chip={<span style={{ fontSize: 12, color: WARN }}>setup only until the ticket is priced</span>} />
         ) : <>
           <Head tag="THEN · RANKING ONLY" title="Edge number" value={num.edge} unit="edge" />
-          <div className="num" style={{ fontSize: 12.5, color: INK3 }}>
-            <b style={{ color: SETUP_COLOUR }}>{num.setup}</b> setup × {num.wSetup}% + <b style={{ color: BLUE }}>{num.sizing}</b> sizing × {num.wSizing}%
-          </div>
-          {num.parts.map(p => <Row key={p.key} label={p.label} share={p.score / 100} color={PART_COLOURS[p.key] || BLUE}
-            right={<><b>{p.score}</b><span style={{ color: INK3 }}> · {p.rating}</span></>} />)}
+          <div style={{ fontSize: 12, color: INK3 }}>score × weight = points, adding to the edge</div>
+          <Row label="Setup quality" sub={null} share={num.setup / 100} color={SETUP_COLOUR}
+            right={<><b>{num.setup}</b><span style={{ color: INK3 }}> × {num.wSetup}% = </span><b>{num.setupPoints.toFixed(1)}</b></>} />
+          {num.parts.map(p => <Row key={p.key} label={p.label} sub={p.rating} share={p.score / 100} color={PART_COLOURS[p.key] || BLUE}
+            right={<><b>{p.score}</b><span style={{ color: INK3 }}> × {num.wPart}% = </span><b>{p.points.toFixed(1)}</b></>} />)}
+          <div className="num" data-testid="edge-total" style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 600, paddingTop: 6, borderTop: '1px solid rgba(255,255,255,0.25)' }}>
+            <span>Edge</span><span>{num.edge}</span></div>
           <div style={{ fontSize: 12, color: INK3, lineHeight: 1.4 }}>Does not change the verdict. It ranks this structure against the others.</div>
         </>}
       </div>

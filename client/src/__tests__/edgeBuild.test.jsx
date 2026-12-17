@@ -57,7 +57,9 @@ describe('edge build card', () => {
     expect(screen.getByTestId('edge-gate-setup-chip').dataset.ok).toBe('1');
     expect(screen.getByTestId('edge-gate-price-chip').textContent).toMatch(/Pass at this price/);
     expect(screen.getByTestId('edge-price-line').textContent).toMatch(/Pays up to a 4\.05 debit/);
-    expect(screen.getByTestId('edge-number').textContent).toMatch(/82 setup × 40% \+ 63 sizing × 60%/);
+    expect(screen.getByTestId('edge-number').textContent).toMatch(/Setup quality82 × 40% = 32\.8/);
+    expect(screen.getByTestId('edge-number').textContent).toMatch(/Kelly size · Marginal36 × 12% = 4\.3/);
+    expect(screen.getByTestId('edge-total').textContent).toBe('Edge71');
   });
 });
 
