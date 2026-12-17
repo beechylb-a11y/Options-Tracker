@@ -199,14 +199,15 @@ export const toneOf = t => TONE[t] || TONE.good;
 export function DecisionBar({ word, tone, title, detail, more, onMore, dial, children }) {
   const t = toneOf(tone);
   return (
-    <section data-testid="vis-decision" className="card vis-eng-card vis-decision"
-      style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', padding: '14px 18px', borderColor: t.edge,
-        background: `linear-gradient(160deg, ${t.bg}, rgba(255,255,255,0.05))` }}>
+    <section data-testid="vis-decision" data-tone={tone || 'good'} className="card vis-eng-card vis-decision"
+      style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap', padding: '16px 22px', borderColor: `color-mix(in srgb, ${t.fg} 65%, transparent)`,
+        // The whole bar takes the recommendation's colour (Dec 2026), not just the pill.
+        background: `linear-gradient(160deg, color-mix(in srgb, ${t.fg} 36%, rgba(0,0,0,0.30)), color-mix(in srgb, ${t.fg} 20%, rgba(0,0,0,0.22)))` }}>
       {dial}
-      <span data-testid="vis-decision-word" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderRadius: 999, fontSize: 14.5, fontWeight: 600,
-        background: t.bg, color: t.fg, whiteSpace: 'nowrap' }}><span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: t.fg }} />{word}</span>
-      <div style={{ flex: '1 1 320px', minWidth: 0 }}>
-        {title && <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.3 }}>{title}</div>}
+      <div style={{ flex: '1 1 340px', minWidth: 0 }}>
+        <div data-testid="vis-decision-word" style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 30, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.15, color: '#fff' }}>
+          <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: '50%', background: t.fg, flex: 'none', boxShadow: '0 0 0 4px rgba(255,255,255,0.18)' }} />{word}</div>
+        {title && <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.3, marginTop: 6 }}>{title}</div>}
         {detail && <div style={{ fontSize: 13.5, color: INK2, lineHeight: 1.45, marginTop: 2 }}>{detail}</div>}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
