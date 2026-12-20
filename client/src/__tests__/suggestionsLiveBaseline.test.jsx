@@ -26,11 +26,12 @@ const look = (day, und, r, i) => {
 const days = n => Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 10, 2) + i * 864e5).toISOString().slice(0, 10));
 
 describe('the live rule per grid look', () => {
-  it('bull puts: VIX1D EM, hold on cash-settled, distance target elsewhere; bear calls: IVX EM, 25%', () => {
+  it('bull puts: VIX1D EM, hold on cash-settled, distance target elsewhere; bear calls: IVX EM, hold on cash-settled (accepted learn-grid-call), distance target elsewhere', () => {
     const l = look('2026-11-02', 'SPX', {}, 1);
     expect(liveGridRule('put', l)).toEqual(['VIX1D', 'hold']);
     expect(liveGridRule('put', { ...l, underlying: 'SPY' })).toEqual(['VIX1D', 't50']);   // 30 / 20 = 1.5 IVX EMs out
-    expect(liveGridRule('call', l)).toEqual(['IVX', 't25']);
+    expect(liveGridRule('call', l)).toEqual(['IVX', 'hold']);
+    expect(liveGridRule('call', { ...l, underlying: 'SPY' })).toEqual(['IVX', 't25']);
     const noV1d = { ...l, learn: { grid: l.learn.grid.filter(g => g.anchor !== 'VIX1D') } };
     expect(liveGridRule('put', noV1d)).toEqual(['IVX', 't25']);
   });

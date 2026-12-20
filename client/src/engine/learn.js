@@ -248,7 +248,8 @@ export function exitTable(rows) {
 // ── What the engine does today, per grid look (Dec 2026) ──
 // The grid proposals are judged against the LIVE rule, not a fixed default. Since the
 // accepted "learn-grid-put" (PR #27) bull puts sit at the VIX1D EM and hold to expiry
-// on cash-settled indices; elsewhere, and for bear calls at the IVX EM, the exit is
+// on cash-settled indices, and since the accepted "learn-grid-call" bear calls at the
+// IVX EM hold there too; on share-settled names the exit is
 // the distance target (calc0dte.js): 50% when the short is over 1.4 IVX EMs out,
 // else 25%. Without a VIX1D the bull put falls back to the IVX EM.
 const distTarget = (g, ivx) => (g && ivx && ivx.dist > 0 && g.dist / ivx.dist > 1.4 ? 't50' : 't25');
@@ -257,6 +258,7 @@ export function liveGridRule(side, r) {
   const cellOf = a => grid.find(x => x.side === side && x.anchor === a);
   const ivx = cellOf('IVX');
   if (side === 'put' && cellOf('VIX1D')) return ['VIX1D', isCashSettled0(r.underlying) ? 'hold' : distTarget(cellOf('VIX1D'), ivx)];
+  if (side === 'call' && isCashSettled0(r.underlying)) return ['IVX', 'hold'];
   return ['IVX', distTarget(ivx, ivx)];
 }
 // ── Settlement groups (Dec 2026, Vasa 15 Dec) ──
@@ -272,6 +274,7 @@ const TARGET_TEXT = 'close at 25% (50% when far out)';
 export const liveGridText = (side, settle) =>
   side === 'put' && settle === 'cash' ? 'VIX1D EM, hold to expiry'
     : side === 'put' ? `VIX1D EM, ${TARGET_TEXT}`
+    : settle === 'cash' ? 'IVX EM, hold to expiry'
     : `IVX EM, ${TARGET_TEXT}`;
 /** The exit the engine gave a verdict (inputs.exitTarget), as a learn exit. */
 export function liveExitOf(r) {

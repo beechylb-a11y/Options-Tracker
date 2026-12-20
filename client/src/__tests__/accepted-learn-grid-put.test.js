@@ -1,5 +1,5 @@
 /* Accepted suggestion "learn-grid-put" (Dec 2026): 0DTE bull put spreads, short at the
-   VIX1D EM, hold to expiry. Bear call spreads stay at the IVX EM (accepted "keep"). */
+   VIX1D EM, hold to expiry. Bear call spreads stay at the IVX EM; since the accepted "learn-grid-call" they hold to expiry on cash-settled indices. */
 import { describe, it, expect } from 'vitest';
 import { calc0DTE } from '../engine/calc0dte';
 
@@ -51,10 +51,10 @@ describe('0DTE bull put spreads at the VIX1D EM', () => {
     expect(shortOf(r)).toBe(shortOf(calc0DTE(base)));
   });
 
-  it('leaves bear call spreads at the IVX EM with the distance target', () => {
+  it('leaves bear call spreads at the IVX EM (held on a cash-settled index, accepted learn-grid-call)', () => {
     const c = calc0DTE({ ...base, overrideStrategy: 'Bear call spread' });
     expect(Math.abs(shortOf(c) - 7410 - c.ivxEM)).toBeLessThanOrEqual(2.5);
     expect(c.vertVariants[0]).toMatchObject({ id: 'engine', label: 'IVX EM' });
-    expect(c.exitTarget).toMatchObject({ target: 25 });
+    expect(c.exitTarget).toMatchObject({ hold: true, target: null });
   });
 });

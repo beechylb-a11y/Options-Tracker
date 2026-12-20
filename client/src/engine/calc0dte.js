@@ -1221,10 +1221,19 @@ export function calc0DTE(inputs) {
   // SPY/QQQ/IWM short put left to expire can be assigned 100 shares, so those keep the
   // distance target below. Another strike choice keeps the distance target too.
   const putHold = legStrat === 'Bull put spread' && putAtV1D && vertVariantId === 'engine' && isCashSettled0(underlying);
+  // Bear call spreads at the IVX EM hold to expiry too (Dec 2026, accepted "learn-grid-call":
+  // on the latest 45 sessions of the learn grid +3.08R against −1.32R for closing at 25%),
+  // on the same cash-settled line; share-settled names and other strike choices keep the
+  // distance target below.
+  const callHold = legStrat === 'Bear call spread' && vertVariantId === 'engine' && isCashSettled0(underlying);
   if (putHold && price > 0 && legs.length) {
     const shortLeg = legs.find(l => /short/i.test(l.label || ''));
     exitTarget = { hold: true, target: null, otm: shortLeg && ivxEM > 0 ? Math.abs(shortLeg.strike - price) / ivxEM : null,
       why: 'short at the VIX1D EM, cash-settled: hold to expiry, no profit-target order — beat closing at 25% on the latest 28 sessions of our own learn grid' };
+  } else if (callHold && price > 0 && legs.length) {
+    const shortLeg = legs.find(l => /short/i.test(l.label || ''));
+    exitTarget = { hold: true, target: null, otm: shortLeg && ivxEM > 0 ? Math.abs(shortLeg.strike - price) / ivxEM : null,
+      why: 'short at the IVX EM, cash-settled: hold to expiry, no profit-target order — beat closing at 25% on the latest 45 sessions of our own learn grid' };
   } else if ((legStrat === 'Bull put spread' || legStrat === 'Bear call spread') && price > 0 && ivxEM > 0) {
     const shortLeg = legs.find(l => /short/i.test(l.label || ''));
     const otm = shortLeg ? Math.abs(shortLeg.strike - price) / ivxEM : null;
